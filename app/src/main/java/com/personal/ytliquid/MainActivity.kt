@@ -12,12 +12,19 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Outline
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.util.Rational
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
+import android.view.animation.DecelerateInterpolator
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -26,6 +33,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import kotlin.math.hypot
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -44,21 +53,40 @@ import androidx.webkit.WebViewAssetLoader
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var playerContainer: FrameLayout
     private lateinit var playerView: PlayerView
+    private lateinit var miniControlsOverlay: FrameLayout
+    private lateinit var miniPlayBtn: ImageButton
+    private lateinit var miniCloseBtn: ImageButton
     private lateinit var webView: WebView
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val uiHandler = Handler(Looper.getMainLooper())
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var lastBundle: YouTubeRepository.StreamBundle? = null
     private var isPlayerVisible = false
+    private var isMiniMode = false
     private var lastTopInsetPx = 0
+    private var lastBottomInsetPx = 0
+    private var lastImeBottomPx = 0
+    private var miniSideRight = true
+    private var miniSideBottom = true
+    private var webTopChromeDp = 94f
+    private var webBottomDockDp = 48f
+    private var loadJob: Job? = null
+    private var avatarJob: Job? = null
+    private var playJob: Job? = null
+    private var playStartMs = 0L
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -67,11 +95,14 @@ class MainActivity : AppCompatActivity() {
     private val progressRunnable = object : Runnable {
         override fun run() {
             val exo = PlaybackService.currentInstance?.player
-            if (exo != null && isPlayerVisible) {
+            if (exo != null && (isPlayerVisible || isMiniMode)) {
                 val posSec = (exo.currentPosition / 1000L).coerceAtLeast(0L)
                 val durSec = if (exo.duration > 0) exo.duration / 1000L else (lastBundle?.durationSec ?: 0L)
                 val playing = exo.isPlaying
                 val buffering = exo.playbackState == Player.STATE_BUFFERING
+                if (isMiniMode) {
+                    updateMiniPlayIcon(playing)
+                }
                 evalJs("window.onNativeProgress && window.onNativeProgress($posSec, $durSec, $playing, $buffering);")
             }
             uiHandler.postDelayed(this, 500L)
@@ -87,9 +118,15 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        rootContainer = findViewById(R.id.rootContainer)
+        playerContainer = findViewById(R.id.playerContainer)
         playerView = findViewById(R.id.playerView)
+        miniControlsOverlay = findViewById(R.id.miniControlsOverlay)
+        miniPlayBtn = findViewById(R.id.miniPlayBtn)
+        miniCloseBtn = findViewById(R.id.miniCloseBtn)
         webView = findViewById(R.id.webView)
 
+        setupMiniPlayerControls()
         startAndBindPlaybackService()
 
         val assetLoader = WebViewAssetLoader.Builder()
@@ -137,9 +174,12 @@ class MainActivity : AppCompatActivity() {
             val sysBars = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             if (sysBars.top > 0) {
                 lastTopInsetPx = sysBars.top
             }
+            lastBottomInsetPx = sysBars.bottom
+            lastImeBottomPx = ime.bottom
             val density = resources.displayMetrics.density
             val topDp = (lastTopInsetPx / density).toInt()
             val bottomDp = (sysBars.bottom / density).toInt()
@@ -148,6 +188,9 @@ class MainActivity : AppCompatActivity() {
                     "document.documentElement.style.setProperty('--safe-top','${topDp}px');" +
                     "document.documentElement.style.setProperty('--safe-bottom','${bottomDp}px');"
             )
+            if (isMiniMode) {
+                positionMini(animate = true)
+            }
             insets
         }
 
@@ -193,6 +236,11 @@ class MainActivity : AppCompatActivity() {
             evalJs("window.onNativePlaybackError && window.onNativePlaybackError(${JSONObject.quote(msg)});")
         }
         service.onFirstFrameRendered = {
+            if (playStartMs > 0L) {
+                val firstFrameMs = SystemClock.elapsedRealtime() - playStartMs
+                Log.d("LiquidTube", "First frame rendered in ${firstFrameMs}ms")
+                playStartMs = 0L
+            }
             evalJs("window.onNativeFirstFrame && window.onNativeFirstFrame();")
         }
     }
@@ -215,6 +263,202 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupMiniPlayerControls() {
+        val cornerRadiusPx = 14f * resources.displayMetrics.density
+        playerContainer.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
+            }
+        }
+
+        miniPlayBtn.setOnClickListener {
+            val exo = PlaybackService.currentInstance?.player ?: return@setOnClickListener
+            val nextPlay = !exo.playWhenReady
+            exo.playWhenReady = nextPlay
+            updateMiniPlayIcon(nextPlay)
+        }
+
+        miniCloseBtn.setOnClickListener {
+            stopNativePlayback()
+            evalJs("window.onNativeMiniClosed && window.onNativeMiniClosed();")
+        }
+
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0f
+        var startY = 0f
+        var dragging = false
+
+        playerContainer.setOnTouchListener { v, event ->
+            if (!isMiniMode) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = v.x
+                    startY = v.y
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!dragging && hypot(dx, dy) >= touchSlop) {
+                        dragging = true
+                        v.animate().scaleX(1.04f).scaleY(1.04f).setDuration(120L).start()
+                    }
+                    if (dragging) {
+                        val bounds = computeMiniBounds()
+                        v.x = (startX + dx).coerceIn(bounds.leftEdge, bounds.rightEdge)
+                        v.y = (startY + dy).coerceIn(bounds.minTop, bounds.maxTop)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!dragging) {
+                        // Chạm nhẹ -> bung lại màn hình xem video
+                        exitMiniModeToOpen()
+                        evalJs("window.onNativeMiniExpand && window.onNativeMiniExpand();")
+                    } else {
+                        dragging = false
+                        val bounds = computeMiniBounds()
+                        val centerX = v.x + bounds.miniW / 2f
+                        val centerY = v.y + bounds.miniH / 2f
+                        miniSideRight = centerX >= bounds.rootW / 2f
+                        miniSideBottom = centerY >= (bounds.minTop + bounds.maxTop + bounds.miniH) / 2f
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+                        positionMini(animate = true)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun updateMiniPlayIcon(isPlaying: Boolean) {
+        miniPlayBtn.setImageResource(if (isPlaying) R.drawable.ic_mini_pause else R.drawable.ic_mini_play)
+    }
+
+    private data class MiniBounds(
+        val rootW: Float,
+        val miniW: Float,
+        val miniH: Float,
+        val leftEdge: Float,
+        val rightEdge: Float,
+        val minTop: Float,
+        val maxTop: Float
+    )
+
+    private fun computeMiniBounds(): MiniBounds {
+        val density = resources.displayMetrics.density
+        val margin = 10f * density
+        val rootW = (if (rootContainer.width > 0) rootContainer.width else resources.displayMetrics.widthPixels).toFloat()
+        val rootH = (if (rootContainer.height > 0) rootContainer.height else resources.displayMetrics.heightPixels).toFloat()
+        val miniW = 156f * density
+        val miniH = miniW * 9f / 16f
+        val topReserve = maxOf(lastTopInsetPx.toFloat(), webTopChromeDp * density)
+        val bottomReserve = if (lastImeBottomPx > 0) {
+            lastImeBottomPx.toFloat()
+        } else {
+            lastBottomInsetPx.toFloat() + webBottomDockDp * density
+        }
+        val minTop = topReserve + margin
+        val maxTop = (rootH - miniH - bottomReserve - margin).coerceAtLeast(minTop)
+        val leftEdge = margin
+        val rightEdge = (rootW - miniW - margin).coerceAtLeast(margin)
+        return MiniBounds(rootW, miniW, miniH, leftEdge, rightEdge, minTop, maxTop)
+    }
+
+    private fun applyRoundedOutline(enabled: Boolean) {
+        playerContainer.clipToOutline = enabled
+        playerContainer.elevation = if (enabled) 10f * resources.displayMetrics.density else 0f
+        if (enabled) playerContainer.invalidateOutline()
+    }
+
+    private fun positionMini(animate: Boolean) {
+        if (!isMiniMode) return
+        val b = computeMiniBounds()
+        val targetX = if (miniSideRight) b.rightEdge else b.leftEdge
+        val targetY = if (miniSideBottom) b.maxTop else b.minTop
+        playerContainer.animate().cancel()
+        if (animate) {
+            playerContainer.animate()
+                .x(targetX)
+                .y(targetY)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(260L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } else {
+            playerContainer.x = targetX
+            playerContainer.y = targetY
+            playerContainer.scaleX = 1f
+            playerContainer.scaleY = 1f
+        }
+    }
+
+    private fun enterMiniMode() {
+        isMiniMode = true
+        isPlayerVisible = true
+        attachPlayerIfReady()
+        val exo = PlaybackService.currentInstance?.player
+        updateMiniPlayIcon(exo?.isPlaying == true || exo?.playWhenReady == true)
+
+        val b = computeMiniBounds()
+        val params = playerContainer.layoutParams as FrameLayout.LayoutParams
+        params.width = b.miniW.toInt()
+        params.height = b.miniH.toInt()
+        params.leftMargin = 0
+        params.topMargin = 0
+        playerContainer.layoutParams = params
+        playerContainer.alpha = 1f
+        playerContainer.visibility = View.VISIBLE
+        miniControlsOverlay.visibility = View.VISIBLE
+        applyRoundedOutline(true)
+        playerContainer.bringToFront()
+        positionMini(animate = false)
+        playerContainer.requestLayout()
+    }
+
+    private fun exitMiniModeToOpen() {
+        if (!isMiniMode) return
+        isMiniMode = false
+        miniControlsOverlay.visibility = View.GONE
+        applyRoundedOutline(false)
+        playerContainer.animate().cancel()
+        playerContainer.translationX = 0f
+        playerContainer.translationY = 0f
+        playerContainer.scaleX = 1f
+        playerContainer.scaleY = 1f
+        webView.bringToFront()
+    }
+
+    private fun stopNativePlayback() {
+        playJob?.cancel()
+        playStartMs = 0L
+        isPlayerVisible = false
+        isMiniMode = false
+        miniControlsOverlay.visibility = View.GONE
+        applyRoundedOutline(false)
+        playerContainer.animate().cancel()
+        playerContainer.translationX = 0f
+        playerContainer.translationY = 0f
+        playerContainer.scaleX = 1f
+        playerContainer.scaleY = 1f
+        playerContainer.alpha = 1f
+        playerContainer.visibility = View.GONE
+        webView.bringToFront()
+        PlaybackService.currentInstance?.player?.let {
+            it.stop()
+            it.clearMediaItems()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         attachPlayerIfReady()
@@ -223,9 +467,13 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!isInPictureInPictureMode) {
-            webView.postDelayed({
-                evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
-            }, 60L)
+            if (isMiniMode) {
+                rootContainer.postDelayed({ positionMini(animate = false) }, 60L)
+            } else {
+                webView.postDelayed({
+                    evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
+                }, 60L)
+            }
         }
     }
 
@@ -236,24 +484,36 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
             webView.visibility = View.GONE
-            val params = playerView.layoutParams as FrameLayout.LayoutParams
+            miniControlsOverlay.visibility = View.GONE
+            applyRoundedOutline(false)
+            playerContainer.animate().cancel()
+            playerContainer.translationX = 0f
+            playerContainer.translationY = 0f
+            playerContainer.scaleX = 1f
+            playerContainer.scaleY = 1f
+            val params = playerContainer.layoutParams as FrameLayout.LayoutParams
             params.width = FrameLayout.LayoutParams.MATCH_PARENT
             params.height = FrameLayout.LayoutParams.MATCH_PARENT
             params.leftMargin = 0
             params.topMargin = 0
-            playerView.layoutParams = params
-            playerView.alpha = 1f
-            playerView.visibility = View.VISIBLE
-            playerView.requestLayout()
+            playerContainer.layoutParams = params
+            playerContainer.alpha = 1f
+            playerContainer.visibility = View.VISIBLE
+            playerContainer.requestLayout()
         } else {
             webView.visibility = View.VISIBLE
             // Người dùng vuốt đóng cửa sổ PiP -> Activity không còn STARTED -> tạm dừng video
             if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
                 PlaybackService.currentInstance?.player?.pause()
             }
-            webView.postDelayed({
-                evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
-            }, 60L)
+            if (isMiniMode) {
+                rootContainer.postDelayed({ enterMiniMode() }, 60L)
+            } else {
+                webView.bringToFront()
+                webView.postDelayed({
+                    evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
+                }, 60L)
+            }
         }
     }
 
@@ -271,8 +531,10 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun loadCategory(category: String, reqId: String) {
-            scope.launch {
+            loadJob?.cancel()
+            loadJob = scope.launch {
                 val res = YouTubeRepository.loadCategory(category)
+                if (!isActive) return@launch
                 val safeJson = JSONObject.quote(res.toString())
                 evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
             }
@@ -280,8 +542,10 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun searchVideos(query: String, reqId: String) {
-            scope.launch {
+            loadJob?.cancel()
+            loadJob = scope.launch {
                 val res = YouTubeRepository.searchVideos(query)
+                if (!isActive) return@launch
                 val safeJson = JSONObject.quote(res.toString())
                 evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
             }
@@ -298,7 +562,10 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun fetchChannelAvatars(urlsJson: String) {
-            scope.launch {
+            avatarJob?.cancel()
+            avatarJob = scope.launch {
+                // Hoãn nhẹ để ưu tiên băng thông tuyệt đối cho tải danh sách & mở video
+                delay(300L)
                 val urls = mutableListOf<String>()
                 try {
                     val arr = org.json.JSONArray(urlsJson)
@@ -309,9 +576,9 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                     return@launch
                 }
-                if (urls.isEmpty()) return@launch
+                if (urls.isEmpty() || !isActive) return@launch
                 val mapObj = YouTubeRepository.fetchMissingAvatars(urls)
-                if (mapObj.length() > 0) {
+                if (isActive && mapObj.length() > 0) {
                     val safeJson = JSONObject.quote(mapObj.toString())
                     evalJs("window.onNativeChannelAvatars && window.onNativeChannelAvatars(JSON.parse($safeJson));")
                 }
@@ -320,15 +587,22 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun playVideo(urlOrId: String, reqId: String) {
-            scope.launch {
+            avatarJob?.cancel()
+            playJob?.cancel()
+            playStartMs = SystemClock.elapsedRealtime()
+            playJob = scope.launch {
                 val result = YouTubeRepository.loadStreamDetail(urlOrId)
+                if (!isActive) return@launch
+                val extractMs = SystemClock.elapsedRealtime() - playStartMs
                 result.onSuccess { bundle ->
+                    Log.d("LiquidTube", "Extracted ${bundle.cacheKey} in ${extractMs}ms")
                     lastBundle = bundle
                     attachPlayerIfReady()
                     PlaybackService.currentInstance?.playBundle(bundle, backgroundOnly = false)
                     val safeJson = JSONObject.quote(bundle.json.toString())
                     evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
                 }.onFailure { err ->
+                    Log.d("LiquidTube", "Extract failed in ${extractMs}ms: ${err.message}")
                     val errObj = JSONObject()
                         .put("ok", false)
                         .put("error", err.message ?: "Không tải được luồng phát video")
@@ -370,13 +644,28 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun stopPlayback() {
             runOnUiThread {
-                isPlayerVisible = false
-                playerView.animate().cancel()
-                playerView.alpha = 1f
-                playerView.visibility = View.GONE
-                PlaybackService.currentInstance?.player?.let {
-                    it.stop()
-                    it.clearMediaItems()
+                stopNativePlayback()
+            }
+        }
+
+        @JavascriptInterface
+        fun setMiniMode(enabled: Boolean) {
+            runOnUiThread {
+                if (enabled) {
+                    enterMiniMode()
+                } else {
+                    exitMiniModeToOpen()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun updateMiniChrome(topReserveDp: Float, bottomReserveDp: Float) {
+            runOnUiThread {
+                webTopChromeDp = topReserveDp
+                webBottomDockDp = bottomReserveDp
+                if (isMiniMode) {
+                    positionMini(animate = true)
                 }
             }
         }
@@ -390,15 +679,22 @@ class MainActivity : AppCompatActivity() {
                 if (exo.mediaItemCount == 0) return@runOnUiThread
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     webView.visibility = View.GONE
-                    val params = playerView.layoutParams as FrameLayout.LayoutParams
+                    miniControlsOverlay.visibility = View.GONE
+                    applyRoundedOutline(false)
+                    playerContainer.animate().cancel()
+                    playerContainer.translationX = 0f
+                    playerContainer.translationY = 0f
+                    playerContainer.scaleX = 1f
+                    playerContainer.scaleY = 1f
+                    val params = playerContainer.layoutParams as FrameLayout.LayoutParams
                     params.width = FrameLayout.LayoutParams.MATCH_PARENT
                     params.height = FrameLayout.LayoutParams.MATCH_PARENT
                     params.leftMargin = 0
                     params.topMargin = 0
-                    playerView.layoutParams = params
-                    playerView.alpha = 1f
-                    playerView.visibility = View.VISIBLE
-                    playerView.requestLayout()
+                    playerContainer.layoutParams = params
+                    playerContainer.alpha = 1f
+                    playerContainer.visibility = View.VISIBLE
+                    playerContainer.requestLayout()
 
                     val pipParams = PictureInPictureParams.Builder()
                         .setAspectRatio(Rational(16, 9))
@@ -410,11 +706,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (!entered) {
                         webView.visibility = View.VISIBLE
+                        if (isMiniMode) enterMiniMode() else webView.bringToFront()
                         moveTaskToBack(true)
                     }
                 } else {
                     val bundle = lastBundle ?: return@runOnUiThread
-                    val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
                     val pos = exo.currentPosition
                     if (bundle.audioUrl != null && !bundle.isLive) {
                         PlaybackService.currentInstance?.playBundle(bundle, backgroundOnly = true)
@@ -435,27 +731,21 @@ class MainActivity : AppCompatActivity() {
             isFullscreen: Boolean
         ) {
             runOnUiThread {
+                if (isMiniMode && visible) {
+                    return@runOnUiThread
+                }
                 isPlayerVisible = visible
-                playerView.animate().cancel()
+                playerContainer.animate().cancel()
                 if (!visible || wCss <= 0f || hCss <= 0f) {
-                    if (playerView.visibility == View.VISIBLE) {
-                        playerView.animate()
-                            .alpha(0f)
-                            .setDuration(140L)
-                            .withEndAction {
-                                if (!isPlayerVisible) {
-                                    playerView.visibility = View.GONE
-                                    playerView.alpha = 1f
-                                }
-                            }
-                            .start()
-                    } else {
-                        playerView.visibility = View.GONE
+                    if (!isMiniMode) {
+                        playerContainer.visibility = View.GONE
+                        playerContainer.alpha = 1f
                     }
                     return@runOnUiThread
                 }
                 attachPlayerIfReady()
-                val params = playerView.layoutParams as FrameLayout.LayoutParams
+                exitMiniModeToOpen()
+                val params = playerContainer.layoutParams as FrameLayout.LayoutParams
                 val screenW = if (webView.width > 0) webView.width else resources.displayMetrics.widthPixels
                 val targetW = FrameLayout.LayoutParams.MATCH_PARENT
                 val targetH = if (isFullscreen) {
@@ -470,11 +760,13 @@ class MainActivity : AppCompatActivity() {
                 params.height = targetH
                 params.leftMargin = targetLeft
                 params.topMargin = targetTop
-                playerView.layoutParams = params
-                playerView.requestLayout()
-
-                playerView.alpha = 1f
-                playerView.visibility = View.VISIBLE
+                playerContainer.translationX = 0f
+                playerContainer.translationY = 0f
+                playerContainer.layoutParams = params
+                playerContainer.alpha = 1f
+                playerContainer.visibility = View.VISIBLE
+                webView.bringToFront()
+                playerContainer.requestLayout()
             }
         }
 

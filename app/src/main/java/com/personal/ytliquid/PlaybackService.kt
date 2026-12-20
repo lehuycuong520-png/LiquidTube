@@ -29,6 +29,7 @@ class PlaybackService : MediaSessionService() {
     private var currentBundle: YouTubeRepository.StreamBundle? = null
     private var triedFallback = false
     private lateinit var dataSourceFactory: OkHttpDataSource.Factory
+    private lateinit var chunkedDataSourceFactory: ChunkedYoutubeDataSource.Factory
 
     var onStreamFallback: ((String) -> Unit)? = null
     var onPlaybackError: ((String) -> Unit)? = null
@@ -38,6 +39,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         dataSourceFactory = OkHttpDataSource.Factory(DownloaderImpl.getInstance().client)
             .setUserAgent(DownloaderImpl.USER_AGENT)
+        chunkedDataSourceFactory = ChunkedYoutubeDataSource.Factory(dataSourceFactory)
 
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -71,15 +73,24 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 val bundle = currentBundle
                 YouTubeRepository.invalidateCache(bundle?.cacheKey)
-                val fallback = bundle?.fallbackUrl
-                if (!triedFallback && bundle != null && !fallback.isNullOrBlank() && fallback != bundle.videoUrl) {
-                    triedFallback = true
+                val fallbackMuxed = bundle?.fallbackUrl
+                val fallbackVideoOnly = bundle?.fallbackVideoOnlyUrl
+                val audioUrl = bundle?.audioUrl
+                if (!triedFallback && bundle != null) {
                     val pos = exo.currentPosition.coerceAtLeast(0L)
-                    playDirectUrl(fallback, bundle.title, bundle.uploader, pos)
-                    onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 360p/720p")
-                } else {
-                    onPlaybackError?.invoke(error.localizedMessage ?: "Không phát được luồng video")
+                    if (!fallbackMuxed.isNullOrBlank() && fallbackMuxed != bundle.videoUrl) {
+                        triedFallback = true
+                        playDirectUrl(fallbackMuxed, bundle.title, bundle.uploader, pos)
+                        onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 360p/720p")
+                        return
+                    } else if (!fallbackVideoOnly.isNullOrBlank() && !audioUrl.isNullOrBlank() && fallbackVideoOnly != bundle.videoUrl) {
+                        triedFallback = true
+                        playMergedUrls(fallbackVideoOnly, audioUrl, bundle.title, bundle.uploader, pos)
+                        onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 360p")
+                        return
+                    }
                 }
+                onPlaybackError?.invoke(error.localizedMessage ?: "Không phát được luồng video")
             }
         })
 
@@ -102,8 +113,24 @@ class PlaybackService : MediaSessionService() {
             .setUri(url)
             .setMediaMetadata(metadata)
             .build()
-        val src = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+        val src = ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(item)
         exo.setMediaSource(src)
+        exo.prepare()
+        if (seekMs > 0L) exo.seekTo(seekMs)
+        exo.playWhenReady = true
+    }
+
+    private fun playMergedUrls(videoUrl: String, audioUrl: String, title: String, uploader: String, seekMs: Long = 0L) {
+        val exo = player ?: return
+        val metadata = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(uploader)
+            .build()
+        val videoItem = MediaItem.Builder().setUri(videoUrl).setMediaMetadata(metadata).build()
+        val audioItem = MediaItem.Builder().setUri(audioUrl).setMediaMetadata(metadata).build()
+        val vSrc = ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(videoItem)
+        val aSrc = ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(audioItem)
+        exo.setMediaSource(MergingMediaSource(vSrc, aSrc))
         exo.prepare()
         if (seekMs > 0L) exo.seekTo(seekMs)
         exo.playWhenReady = true
@@ -132,7 +159,7 @@ class PlaybackService : MediaSessionService() {
                     .setUri(bundle.audioUrl)
                     .setMediaMetadata(metadata)
                     .build()
-                ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+                ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(item)
             }
             bundle.videoUrl != null && bundle.audioUrl != null -> {
                 val videoItem = MediaItem.Builder()
@@ -143,8 +170,8 @@ class PlaybackService : MediaSessionService() {
                     .setUri(bundle.audioUrl)
                     .setMediaMetadata(metadata)
                     .build()
-                val vSrc = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(videoItem)
-                val aSrc = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(audioItem)
+                val vSrc = ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(videoItem)
+                val aSrc = ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(audioItem)
                 MergingMediaSource(vSrc, aSrc)
             }
             bundle.videoUrl != null -> {
@@ -152,14 +179,14 @@ class PlaybackService : MediaSessionService() {
                     .setUri(bundle.videoUrl)
                     .setMediaMetadata(metadata)
                     .build()
-                ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+                ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(item)
             }
             bundle.audioUrl != null -> {
                 val item = MediaItem.Builder()
                     .setUri(bundle.audioUrl)
                     .setMediaMetadata(metadata)
                     .build()
-                ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+                ProgressiveMediaSource.Factory(chunkedDataSourceFactory).createMediaSource(item)
             }
             else -> return
         }

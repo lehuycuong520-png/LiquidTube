@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -12,6 +14,8 @@ import org.json.JSONObject
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.kiosk.KioskList
+import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -42,6 +46,15 @@ object YouTubeRepository {
 
     @Volatile
     private var initialized = false
+
+    @Volatile
+    private var activeCountry = "VN"
+
+    @Volatile
+    private var homeRefreshIdx = 0
+
+    private val VN_MUSIC_QUERIES = listOf("nhạc việt mới nhất", "nhạc trẻ hot hiện nay", "nhạc ballad việt hay")
+    private val VN_ENT_QUERIES = listOf("giải trí việt nam nổi bật", "vlog việt nam mới nhất", "tin tức giải trí việt nam")
 
     private fun normalizeImageUrl(raw: String?): String {
         val url = raw?.trim().orEmpty()
@@ -83,7 +96,7 @@ object YouTubeRepository {
             .map { it.trim() }
             .filter { it.startsWith("http") && channelAvatarCache[it].isNullOrBlank() }
             .distinct()
-            .take(20)
+            .take(10)
 
         val result = JSONObject()
         // Đưa sẵn các URL đã có trong cache nếu client hỏi lại
@@ -93,11 +106,12 @@ object YouTubeRepository {
         }
         if (unique.isEmpty()) return@withContext result
 
-        val semaphore = Semaphore(4)
+        val semaphore = Semaphore(2)
         val fetched = coroutineScope {
             unique.map { chUrl ->
                 async {
                     semaphore.withPermit {
+                        currentCoroutineContext().ensureActive()
                         try {
                             val extractor = ServiceList.YouTube.getChannelExtractor(chUrl)
                             extractor.fetchPage()
@@ -155,9 +169,14 @@ object YouTubeRepository {
             synchronized(this) {
                 if (!initialized) {
                     val sysLocale = Locale.getDefault()
-                    val lang = sysLocale.language.takeIf { it.isNotBlank() } ?: "en"
-                    val country = sysLocale.country.takeIf { it.isNotBlank() } ?: "US"
-                    NewPipe.init(DownloaderImpl.getInstance(), Localization(lang, country))
+                    val lang = sysLocale.language.takeIf { it.isNotBlank() } ?: "vi"
+                    val country = sysLocale.country.takeIf { it.isNotBlank() } ?: "VN"
+                    activeCountry = country.uppercase(Locale.ROOT)
+                    NewPipe.init(
+                        DownloaderImpl.getInstance(),
+                        Localization(lang, country),
+                        ContentCountry(country)
+                    )
                     initialized = true
                 }
             }
@@ -249,46 +268,115 @@ object YouTubeRepository {
         }
     }
 
+    private fun fetchKioskItems(kioskList: KioskList, kioskId: String, limit: Int = 12): List<StreamInfoItem> {
+        return try {
+            if (!kioskList.availableKiosks.contains(kioskId)) return emptyList()
+            val extractor = kioskList.getExtractorById(kioskId, null)
+            extractor.fetchPage()
+            extractor.initialPage.items
+                .filterIsInstance<StreamInfoItem>()
+                .take(limit)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun fetchSearchItems(query: String, limit: Int = 12): List<StreamInfoItem> {
+        return try {
+            val extractor = ServiceList.YouTube.getSearchExtractor(query)
+            extractor.fetchPage()
+            extractor.initialPage.items
+                .filterIsInstance<StreamInfoItem>()
+                .take(limit)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun loadCategory(category: String): JSONObject = withContext(Dispatchers.IO) {
         ensureInit()
         val yt = ServiceList.YouTube
         val result = JSONArray()
+        val isVN = activeCountry == "VN"
 
         try {
             if (category == "all") {
-                try {
-                    val kiosk = yt.kioskList.defaultKioskExtractor
-                    kiosk.fetchPage()
-                    kiosk.initialPage.items
-                        .filterIsInstance<StreamInfoItem>()
-                        .take(25)
-                        .forEach { result.put(streamItemToJson(it, "all")) }
-                } catch (_: Exception) {
-                    // YouTube có thể tắt/đổi trang Trending theo vùng -> fallback tìm video xu hướng
+                val kioskList = yt.kioskList
+                val buckets = coroutineScope {
+                    if (isVN) {
+                        // Tại Việt Nam: 4 kiosk Trending/Music/Podcast/Movies đều lỗi hoặc rỗng
+                        // -> dùng song song trending_gaming + live + nhạc Việt + giải trí Việt (xoay vòng khi tải lại)
+                        val rIdx = homeRefreshIdx++
+                        val musicQ = VN_MUSIC_QUERIES[rIdx % VN_MUSIC_QUERIES.size]
+                        val entQ = VN_ENT_QUERIES[rIdx % VN_ENT_QUERIES.size]
+                        listOf(
+                            async { fetchKioskItems(kioskList, "trending_gaming", limit = 10) },
+                            async { fetchSearchItems(musicQ, limit = 12) },
+                            async { fetchSearchItems(entQ, limit = 12) },
+                            async { fetchKioskItems(kioskList, "live", limit = 8) }
+                        ).awaitAll()
+                    } else {
+                        val kioskIds = listOf(
+                            "Trending",
+                            "trending_music",
+                            "trending_gaming",
+                            "trending_podcasts_episodes",
+                            "trending_movies_and_shows",
+                            "live"
+                        )
+                        kioskIds.map { id ->
+                            async { fetchKioskItems(kioskList, id, limit = 10) }
+                        }.awaitAll()
+                    }
                 }
-                if (result.length() == 0) {
-                    val fallbackExtractor = yt.getSearchExtractor("xu hướng youtube việt nam mới nhất")
-                    fallbackExtractor.fetchPage()
-                    fallbackExtractor.initialPage.items
-                        .filterIsInstance<StreamInfoItem>()
-                        .take(25)
-                        .forEach { result.put(streamItemToJson(it, "all")) }
+
+                // Trộn xen kẽ đa chủ đề, khử trùng theo video ID
+                val seenIds = HashSet<String>()
+                val merged = mutableListOf<StreamInfoItem>()
+                val maxLen = buckets.maxOfOrNull { it.size } ?: 0
+                for (idx in 0 until maxLen) {
+                    for (bucket in buckets) {
+                        val item = bucket.getOrNull(idx) ?: continue
+                        val vid = extractVideoId(item.url)
+                        if (seenIds.add(vid)) {
+                            merged.add(item)
+                        }
+                    }
                 }
+
+                if (merged.isEmpty()) {
+                    merged.addAll(fetchSearchItems("nhạc trẻ hay nhất hiện nay", limit = 25))
+                }
+
+                merged.take(30).forEach { result.put(streamItemToJson(it, "all")) }
             } else {
-                val query = when (category) {
-                    "music" -> "nhạc việt mới nhất"
-                    "tech" -> "công nghệ đánh giá"
-                    "gaming" -> "gaming việt nam"
-                    "live" -> "lofi radio live 24/7"
-                    "podcast" -> "podcast tiếng việt"
-                    else -> category
+                // Tại VN, bỏ qua trending_music & trending_podcasts_episodes để tránh tốn thời gian chờ lỗi
+                val kioskId = when (category) {
+                    "music" -> if (isVN) null else "trending_music"
+                    "gaming" -> "trending_gaming"
+                    "live" -> "live"
+                    "podcast" -> if (isVN) null else "trending_podcasts_episodes"
+                    else -> null
                 }
-                val extractor = yt.getSearchExtractor(query)
-                extractor.fetchPage()
-                extractor.initialPage.items
-                    .filterIsInstance<StreamInfoItem>()
-                    .take(25)
-                    .forEach { result.put(streamItemToJson(it, category)) }
+                val items = if (kioskId != null) {
+                    fetchKioskItems(yt.kioskList, kioskId, limit = 25)
+                } else {
+                    emptyList()
+                }
+                if (items.isNotEmpty()) {
+                    items.forEach { result.put(streamItemToJson(it, category)) }
+                } else {
+                    val query = when (category) {
+                        "music" -> "nhạc việt mới nhất"
+                        "tech" -> "đánh giá công nghệ mới"
+                        "gaming" -> "gaming việt nam"
+                        "live" -> "lofi radio live 24/7"
+                        "podcast" -> "podcast tiếng việt"
+                        else -> category
+                    }
+                    fetchSearchItems(query, limit = 25)
+                        .forEach { result.put(streamItemToJson(it, category)) }
+                }
             }
             JSONObject().put("ok", true).put("items", result)
         } catch (e: Exception) {
@@ -335,6 +423,7 @@ object YouTubeRepository {
         val videoUrl: String?,
         val audioUrl: String?,
         val fallbackUrl: String?,
+        val fallbackVideoOnlyUrl: String?,
         val hlsUrl: String?,
         val isLive: Boolean,
         val title: String,
@@ -387,6 +476,16 @@ object YouTubeRepository {
             val bestMuxed: VideoStream? = info.videoStreams
                 .filter { it.content.startsWith("http") }
                 .maxByOrNull { it.height }
+
+            // Dự phòng 360p H.264 riêng khi YouTube trả muxed=0
+            val fallbackVideoOnly: VideoStream? = videoOnlyCandidates
+                .filter { it.content != bestVideoOnly?.content }
+                .sortedWith(
+                    compareByDescending<VideoStream> { it.codec?.startsWith("avc", ignoreCase = true) == true }
+                        .thenByDescending { it.height <= 360 }
+                        .thenBy { it.height }
+                )
+                .firstOrNull()
 
             val chosenVideoUrl: String?
             val chosenAudioUrl: String?
@@ -454,6 +553,7 @@ object YouTubeRepository {
                 videoUrl = chosenVideoUrl,
                 audioUrl = chosenAudioUrl,
                 fallbackUrl = bestMuxed?.content,
+                fallbackVideoOnlyUrl = fallbackVideoOnly?.content,
                 hlsUrl = hlsUrl,
                 isLive = isLive,
                 title = info.name ?: "LiquidTube",

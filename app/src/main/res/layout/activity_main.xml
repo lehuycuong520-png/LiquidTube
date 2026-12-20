@@ -6,18 +6,64 @@
     android:layout_height="match_parent"
     android:background="#07080C">
 
-    <!-- Native Media3 ExoPlayer (TextureView composites cleanly underneath WebView) -->
-    <androidx.media3.ui.PlayerView
-        android:id="@+id/playerView"
+    <!-- Container bọc ExoPlayer + nút Miniplayer (nằm dưới WebView khi open/full, nổi lên trên khi mini) -->
+    <FrameLayout
+        android:id="@+id/playerContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#000000"
-        android:visibility="gone"
-        app:resize_mode="fit"
-        app:surface_type="texture_view"
-        app:use_controller="false" />
+        android:visibility="gone">
 
-    <!-- Liquid Glass WebView UI layered directly above PlayerView -->
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/playerView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000"
+            app:resize_mode="fit"
+            app:surface_type="texture_view"
+            app:use_controller="false" />
+
+        <!-- Overlay chỉ hiện khi ở chế độ video thu nhỏ (Miniplayer nổi) -->
+        <FrameLayout
+            android:id="@+id/miniControlsOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:background="@drawable/mini_top_scrim" />
+
+            <ImageButton
+                android:id="@+id/miniPlayBtn"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_gravity="top|start"
+                android:layout_marginStart="2dp"
+                android:layout_marginTop="2dp"
+                android:background="@android:color/transparent"
+                android:contentDescription="Phát/Tạm dừng"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_mini_pause" />
+
+            <ImageButton
+                android:id="@+id/miniCloseBtn"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="2dp"
+                android:layout_marginEnd="2dp"
+                android:background="@android:color/transparent"
+                android:contentDescription="Đóng video"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_mini_close" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- Liquid Glass WebView UI layered directly above PlayerView when open/full -->
     <WebView
         android:id="@+id/webView"
         android:layout_width="match_parent"

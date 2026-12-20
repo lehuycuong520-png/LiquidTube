@@ -43,13 +43,62 @@ window.onNativeResult = function (reqId, payload) {
 let nativeFullscreen = false;
 let currentWatchMode = "none"; // "none" | "open" | "mini" | "full"
 
+function updateMiniChromeState() {
+  if (!IS_ANDROID || typeof window.AndroidApp?.updateMiniChrome !== "function") return;
+  const cs = getComputedStyle(document.documentElement);
+  const safeTop = parseFloat(cs.getPropertyValue("--safe-top")) || 0;
+  const isSearchOpen = phoneFrame.classList.contains("search-open");
+  const isChromeHidden = phoneFrame.classList.contains("chrome-hidden");
+  const topGlassBar = document.getElementById("topGlassBar");
+  const topReserveDp = isSearchOpen
+    ? safeTop + 48
+    : isChromeHidden
+      ? safeTop
+      : (topGlassBar ? topGlassBar.offsetHeight : safeTop + 94);
+  const bottomReserveDp = isSearchOpen || isChromeHidden ? 0 : 48;
+  window.AndroidApp.updateMiniChrome(topReserveDp, bottomReserveDp);
+}
+
+window.onNativeMiniExpand = function () {
+  if (!state.activeVideo) return;
+  clearWatchTransitionClasses();
+  miniPlayer.classList.add("hidden");
+  watchSheet.classList.remove("hidden");
+  currentWatchMode = "open";
+  syncNativePlayerRect();
+  setTimeout(syncNativePlayerRect, 60);
+};
+
+window.onNativeMiniClosed = function () {
+  clearWatchTransitionClasses();
+  miniPlayer.classList.add("hidden");
+  watchSheet.classList.add("hidden");
+  currentWatchMode = "none";
+  state.activeVideo = null;
+  render();
+};
+
 function syncNativePlayerRect() {
   if (!IS_ANDROID) return;
   document.documentElement.setAttribute("data-native-video", currentWatchMode);
-  // Ở chế độ mini, hiển thị thumbnail sạch trong Miniplayer (tránh nền .screen-content đè lên PlayerView)
-  if (currentWatchMode === "none" || currentWatchMode === "mini") {
+  if (currentWatchMode === "none") {
+    if (typeof window.AndroidApp.setMiniMode === "function") {
+      window.AndroidApp.setMiniMode(false);
+    }
     window.AndroidApp.setPlayerRect(0, 0, 0, 0, false, false);
     return;
+  }
+  if (currentWatchMode === "mini") {
+    // Trên Android, hiển thị video thật chạy nổi trên WebView qua native playerContainer
+    miniPlayer.classList.add("hidden");
+    updateMiniChromeState();
+    if (typeof window.AndroidApp.setMiniMode === "function") {
+      window.AndroidApp.setMiniMode(true);
+    }
+    return;
+  }
+  if (typeof window.AndroidApp.setMiniMode === "function") {
+    window.AndroidApp.setMiniMode(false);
   }
   if (currentWatchMode === "full") {
     window.AndroidApp.setPlayerRect(0, 0, window.innerWidth, window.innerHeight, true, true);
@@ -298,7 +347,9 @@ const state = {
   liveFeedLoading: false,
   liveFeedError: "",
   searchResults: null,
-  relatedVideos: [],
+  relatedVideos: Array.isArray(saved?.relatedVideos)
+    ? saved.relatedVideos.filter((v) => v && typeof v.id === "string" && typeof v.title === "string").slice(0, 20)
+    : [],
   likedIds: new Set(saved?.likedIds || []),
   savedIds: new Set(initialSavedIds),
   historyIds: initialHistoryIds,
@@ -323,6 +374,7 @@ function persistState() {
         savedIds: [...state.savedIds],
         historyIds: state.historyIds.slice(0, 30),
         searchHistory: state.searchHistory.slice(0, 15),
+        relatedVideos: state.relatedVideos.slice(0, 20),
         customVideos: state.customVideos.slice(0, 30),
         subscribedChannels: [...state.subscribedChannels]
       })
@@ -580,6 +632,33 @@ window.onNativeChannelAvatars = function (avatarMap) {
   });
 };
 
+function buildPersonalizedHomeFeed(baseItems) {
+  if (!state.relatedVideos.length || state.category !== "all" || state.searchResults) {
+    return baseItems;
+  }
+  const seen = new Set();
+  const baseUnique = [];
+  for (const item of baseItems) {
+    if (item && item.id && !seen.has(item.id)) {
+      seen.add(item.id);
+      baseUnique.push(item);
+    }
+  }
+  const recPool = state.relatedVideos.filter((item) => item && item.id && !seen.has(item.id)).slice(0, 8);
+  if (!recPool.length) return baseUnique;
+
+  // Xen kẽ đề xuất cá nhân từ lịch sử đã xem cùng bảng xếp hạng Thịnh hành
+  const mixed = [];
+  let rIdx = 0;
+  let bIdx = 0;
+  while (bIdx < baseUnique.length || rIdx < recPool.length) {
+    if (bIdx < baseUnique.length) mixed.push(baseUnique[bIdx++]);
+    if (bIdx < baseUnique.length) mixed.push(baseUnique[bIdx++]);
+    if (rIdx < recPool.length) mixed.push(recPool[rIdx++]);
+  }
+  return mixed;
+}
+
 function renderHomeTab() {
   chipsBar.classList.remove("hidden");
   screenContent.classList.remove("no-chips");
@@ -600,7 +679,7 @@ function renderHomeTab() {
       document.getElementById("retryFeedBtn").addEventListener("click", () => fetchAndroidFeed(state.category));
       return;
     }
-    const items = state.searchResults || state.liveFeedItems;
+    const items = state.searchResults || buildPersonalizedHomeFeed(state.liveFeedItems);
     if (!items.length) {
       tabContent.innerHTML = `<div class="empty-state"><div style="font-size:32px;">🔍</div><div>Không tìm thấy video phù hợp.</div></div>`;
       return;
@@ -767,6 +846,9 @@ function render() {
   if (state.tab === "home") renderHomeTab();
   else if (state.tab === "subscriptions") renderSubscriptionsTab();
   else if (state.tab === "library") renderLibraryTab();
+  if (IS_ANDROID && currentWatchMode === "mini") {
+    requestAnimationFrame(updateMiniChromeState);
+  }
 }
 
 let watchTransitionTimer = null;
@@ -886,7 +968,8 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
       updateWatchButtons();
 
       if (Array.isArray(detail.related)) {
-        state.relatedVideos = detail.related;
+        state.relatedVideos = detail.related.slice(0, 20);
+        persistState();
         document.getElementById("upnextList").innerHTML = detail.related.map(renderVideoCard).join("");
         requestMissingChannelAvatars(detail.related);
       }
@@ -1050,13 +1133,19 @@ function minimizeWatch() {
     window.AndroidApp.setOrientationLandscape(false);
   }
 
-  // Ẩn PlayerView native mượt trước khi co Watch Sheet về góc màn hình
-  currentWatchMode = IS_ANDROID ? "mini" : "none";
+  // Chế độ mini trên Android dùng playerContainer native chạy hình video thật (ẩn #miniPlayer HTML)
   if (IS_ANDROID) {
+    currentWatchMode = "mini";
+    miniPlayer.classList.add("hidden");
+    clearWatchTransitionClasses();
+    watchSheet.classList.add("hidden");
     syncNativePlayerRect();
+    render();
+    return;
   }
 
-  // Chuẩn bị thumbnail sạch cho Miniplayer
+  // Trên Web preview: dùng #miniPlayer HTML + thumbnail sạch
+  currentWatchMode = "none";
   const thumbSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${escapeHtml(v.ytId)}/hqdefault.jpg` : "");
   if (thumbSrc) {
     miniThumb.style.background = v.gradient;
@@ -1123,7 +1212,7 @@ function resetSearch() {
 function setChromeHidden(hidden) {
   phoneFrame.classList.toggle("chrome-hidden", hidden);
   if (IS_ANDROID && currentWatchMode === "mini") {
-    setTimeout(syncNativePlayerRect, 300);
+    updateMiniChromeState();
   }
   scheduleMiniPosition(true);
 }
@@ -1158,6 +1247,9 @@ function setSearchOpen(open) {
     renderSearchDropdown(searchInput.value);
   } else if (searchDropdown) {
     searchDropdown.classList.add("hidden");
+  }
+  if (IS_ANDROID && currentWatchMode === "mini") {
+    updateMiniChromeState();
   }
   scheduleMiniPosition(true);
 }

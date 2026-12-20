@@ -1,5 +1,6 @@
 package com.personal.ytliquid
 
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -12,8 +13,12 @@ import java.util.concurrent.TimeUnit
 class DownloaderImpl private constructor() : Downloader() {
 
     val client: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        })
         .readTimeout(30, TimeUnit.SECONDS)
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 

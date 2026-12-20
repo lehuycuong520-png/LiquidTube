@@ -224,7 +224,7 @@ body {
 
 [data-platform="android"] .search-overlay {
   padding-top: var(--safe-top);
-  background: var(--glass-fill);
+  background: var(--bg);
 }
 
 [data-platform="android"] .screen-content {
@@ -573,6 +573,8 @@ body {
   border-top: none;
   border-left: none;
   border-right: none;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1556,6 +1558,36 @@ body {
 .player-center-btn:active,
 .player-seek-btn:active {
   transform: scale(0.88);
+}
+
+/* Phóng to cụm nút phát & tua 10s khi xoay ngang toàn màn hình (cả Web & Android) */
+.watch-player.is-css-fullscreen .player-center-group,
+[data-platform="android"][data-native-video="full"] .player-center-group {
+  gap: 44px;
+}
+
+.watch-player.is-css-fullscreen .player-center-btn,
+[data-platform="android"][data-native-video="full"] .player-center-btn {
+  width: 60px;
+  height: 60px;
+}
+
+.watch-player.is-css-fullscreen .player-center-btn svg,
+[data-platform="android"][data-native-video="full"] .player-center-btn svg {
+  width: 44px;
+  height: 44px;
+}
+
+.watch-player.is-css-fullscreen .player-seek-btn,
+[data-platform="android"][data-native-video="full"] .player-seek-btn {
+  width: 56px;
+  height: 56px;
+}
+
+.watch-player.is-css-fullscreen .player-seek-btn svg,
+[data-platform="android"][data-native-video="full"] .player-seek-btn svg {
+  width: 38px;
+  height: 38px;
 }
 
 .player-seek-btn {
