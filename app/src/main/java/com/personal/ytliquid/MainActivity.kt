@@ -2,6 +2,7 @@ package com.personal.ytliquid
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -15,8 +16,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -191,6 +192,9 @@ class MainActivity : AppCompatActivity() {
         service.onPlaybackError = { msg ->
             evalJs("window.onNativePlaybackError && window.onNativePlaybackError(${JSONObject.quote(msg)});")
         }
+        service.onFirstFrameRendered = {
+            evalJs("window.onNativeFirstFrame && window.onNativeFirstFrame();")
+        }
     }
 
     private fun evalJs(script: String) {
@@ -218,9 +222,39 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        webView.postDelayed({
-            evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
-        }, 60L)
+        if (!isInPictureInPictureMode) {
+            webView.postDelayed({
+                evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
+            }, 60L)
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            webView.visibility = View.GONE
+            val params = playerView.layoutParams as FrameLayout.LayoutParams
+            params.width = FrameLayout.LayoutParams.MATCH_PARENT
+            params.height = FrameLayout.LayoutParams.MATCH_PARENT
+            params.leftMargin = 0
+            params.topMargin = 0
+            playerView.layoutParams = params
+            playerView.alpha = 1f
+            playerView.visibility = View.VISIBLE
+            playerView.requestLayout()
+        } else {
+            webView.visibility = View.VISIBLE
+            // Người dùng vuốt đóng cửa sổ PiP -> Activity không còn STARTED -> tạm dừng video
+            if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                PlaybackService.currentInstance?.player?.pause()
+            }
+            webView.postDelayed({
+                evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
+            }, 60L)
+        }
     }
 
     override fun onDestroy() {
@@ -250,6 +284,37 @@ class MainActivity : AppCompatActivity() {
                 val res = YouTubeRepository.searchVideos(query)
                 val safeJson = JSONObject.quote(res.toString())
                 evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+            }
+        }
+
+        @JavascriptInterface
+        fun getSearchSuggestions(query: String, reqId: String) {
+            scope.launch {
+                val res = YouTubeRepository.getSearchSuggestions(query)
+                val safeJson = JSONObject.quote(res.toString())
+                evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+            }
+        }
+
+        @JavascriptInterface
+        fun fetchChannelAvatars(urlsJson: String) {
+            scope.launch {
+                val urls = mutableListOf<String>()
+                try {
+                    val arr = org.json.JSONArray(urlsJson)
+                    for (i in 0 until arr.length()) {
+                        val u = arr.optString(i)
+                        if (u.isNotBlank()) urls.add(u)
+                    }
+                } catch (_: Exception) {
+                    return@launch
+                }
+                if (urls.isEmpty()) return@launch
+                val mapObj = YouTubeRepository.fetchMissingAvatars(urls)
+                if (mapObj.length() > 0) {
+                    val safeJson = JSONObject.quote(mapObj.toString())
+                    evalJs("window.onNativeChannelAvatars && window.onNativeChannelAvatars(JSON.parse($safeJson));")
+                }
             }
         }
 
@@ -320,14 +385,43 @@ class MainActivity : AppCompatActivity() {
         fun enableBackgroundAudio() {
             runOnUiThread {
                 requestNotificationPermissionIfNeeded()
-                val bundle = lastBundle ?: return@runOnUiThread
+                attachPlayerIfReady()
                 val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
-                val pos = exo.currentPosition
-                if (bundle.audioUrl != null && !bundle.isLive) {
-                    PlaybackService.currentInstance?.playBundle(bundle, backgroundOnly = true)
-                    exo.seekTo(pos)
+                if (exo.mediaItemCount == 0) return@runOnUiThread
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    webView.visibility = View.GONE
+                    val params = playerView.layoutParams as FrameLayout.LayoutParams
+                    params.width = FrameLayout.LayoutParams.MATCH_PARENT
+                    params.height = FrameLayout.LayoutParams.MATCH_PARENT
+                    params.leftMargin = 0
+                    params.topMargin = 0
+                    playerView.layoutParams = params
+                    playerView.alpha = 1f
+                    playerView.visibility = View.VISIBLE
+                    playerView.requestLayout()
+
+                    val pipParams = PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                    val entered = try {
+                        enterPictureInPictureMode(pipParams)
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!entered) {
+                        webView.visibility = View.VISIBLE
+                        moveTaskToBack(true)
+                    }
+                } else {
+                    val bundle = lastBundle ?: return@runOnUiThread
+                    val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
+                    val pos = exo.currentPosition
+                    if (bundle.audioUrl != null && !bundle.isLive) {
+                        PlaybackService.currentInstance?.playBundle(bundle, backgroundOnly = true)
+                        exo.seekTo(pos)
+                    }
+                    moveTaskToBack(true)
                 }
-                moveTaskToBack(true)
             }
         }
 
@@ -372,8 +466,6 @@ class MainActivity : AppCompatActivity() {
                 val targetLeft = 0
                 val targetTop = if (isFullscreen) 0 else lastTopInsetPx
 
-                val wasVisible = playerView.visibility == View.VISIBLE
-
                 params.width = targetW
                 params.height = targetH
                 params.leftMargin = targetLeft
@@ -381,18 +473,8 @@ class MainActivity : AppCompatActivity() {
                 playerView.layoutParams = params
                 playerView.requestLayout()
 
-                if (!wasVisible) {
-                    playerView.alpha = 0f
-                    playerView.visibility = View.VISIBLE
-                    playerView.animate()
-                        .alpha(1f)
-                        .setDuration(200L)
-                        .setInterpolator(DecelerateInterpolator())
-                        .start()
-                } else {
-                    playerView.alpha = 1f
-                    playerView.visibility = View.VISIBLE
-                }
+                playerView.alpha = 1f
+                playerView.visibility = View.VISIBLE
             }
         }
 

@@ -1,9 +1,15 @@
 package com.personal.ytliquid
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.localization.Localization
@@ -13,11 +19,136 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object YouTubeRepository {
 
+    private const val MAX_PREFERRED_HEIGHT = 720
+    private const val STREAM_CACHE_MAX = 20
+    private const val STREAM_CACHE_TTL_MS = 20L * 60L * 1000L
+
+    private data class CachedStream(
+        val bundle: StreamBundle,
+        val timestampMs: Long
+    )
+
+    private val streamCache = object : LinkedHashMap<String, CachedStream>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStream>?): Boolean {
+            return size > STREAM_CACHE_MAX
+        }
+    }
+
+    private val channelAvatarCache = ConcurrentHashMap<String, String>()
+
     @Volatile
     private var initialized = false
+
+    private fun normalizeImageUrl(raw: String?): String {
+        val url = raw?.trim().orEmpty()
+        if (url.isEmpty()) return ""
+        return when {
+            url.startsWith("//") -> "https:$url"
+            url.startsWith("http://") -> "https://${url.removePrefix("http://")}"
+            else -> url
+        }
+    }
+
+    private fun pickBestImageUrl(images: List<Image>?): String {
+        if (images.isNullOrEmpty()) return ""
+        val best = images
+            .filter { !it.url.isNullOrBlank() }
+            .maxByOrNull { it.width }
+            ?.url
+        return normalizeImageUrl(best)
+    }
+
+    private fun resolveCachedAvatar(channelUrl: String?, channelName: String?, extracted: String): String {
+        if (extracted.isNotBlank()) {
+            if (!channelUrl.isNullOrBlank()) channelAvatarCache[channelUrl] = extracted
+            if (!channelName.isNullOrBlank()) channelAvatarCache["name:${channelName.lowercase(Locale.ROOT)}"] = extracted
+            return extracted
+        }
+        if (!channelUrl.isNullOrBlank()) {
+            channelAvatarCache[channelUrl]?.let { if (it.isNotBlank()) return it }
+        }
+        if (!channelName.isNullOrBlank()) {
+            channelAvatarCache["name:${channelName.lowercase(Locale.ROOT)}"]?.let { if (it.isNotBlank()) return it }
+        }
+        return ""
+    }
+
+    suspend fun fetchMissingAvatars(channelUrls: List<String>): JSONObject = withContext(Dispatchers.IO) {
+        ensureInit()
+        val unique = channelUrls
+            .map { it.trim() }
+            .filter { it.startsWith("http") && channelAvatarCache[it].isNullOrBlank() }
+            .distinct()
+            .take(20)
+
+        val result = JSONObject()
+        // Đưa sẵn các URL đã có trong cache nếu client hỏi lại
+        channelUrls.distinct().forEach { u ->
+            val cached = channelAvatarCache[u]
+            if (!cached.isNullOrBlank()) result.put(u, cached)
+        }
+        if (unique.isEmpty()) return@withContext result
+
+        val semaphore = Semaphore(4)
+        val fetched = coroutineScope {
+            unique.map { chUrl ->
+                async {
+                    semaphore.withPermit {
+                        try {
+                            val extractor = ServiceList.YouTube.getChannelExtractor(chUrl)
+                            extractor.fetchPage()
+                            val avatar = pickBestImageUrl(extractor.avatars)
+                            if (avatar.isNotBlank()) {
+                                channelAvatarCache[chUrl] = avatar
+                                val chName = extractor.name
+                                if (!chName.isNullOrBlank()) {
+                                    channelAvatarCache["name:${chName.lowercase(Locale.ROOT)}"] = avatar
+                                }
+                                chUrl to avatar
+                            } else {
+                                null
+                            }
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        fetched.filterNotNull().forEach { (chUrl, avatar) ->
+            result.put(chUrl, avatar)
+        }
+        result
+    }
+
+    fun invalidateCache(key: String?) {
+        if (key.isNullOrBlank()) return
+        synchronized(streamCache) {
+            streamCache.remove(key)
+        }
+    }
+
+    private fun getCachedStream(key: String): StreamBundle? {
+        synchronized(streamCache) {
+            val entry = streamCache[key] ?: return null
+            if (System.currentTimeMillis() - entry.timestampMs > STREAM_CACHE_TTL_MS) {
+                streamCache.remove(key)
+                return null
+            }
+            return entry.bundle
+        }
+    }
+
+    private fun putCachedStream(key: String, bundle: StreamBundle) {
+        synchronized(streamCache) {
+            streamCache[key] = CachedStream(bundle, System.currentTimeMillis())
+        }
+    }
 
     fun ensureInit() {
         if (!initialized) {
@@ -79,9 +210,13 @@ object YouTubeRepository {
         val ytId = extractVideoId(item.url)
         val isLive = item.streamType == StreamType.LIVE_STREAM || item.streamType == StreamType.AUDIO_LIVE_STREAM
         val uploader = item.uploaderName ?: "YouTube"
-        val thumb = item.thumbnails.maxByOrNull { it.width }?.url
-            ?: "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
-        val uploaderAvatar = item.uploaderAvatars.maxByOrNull { it.width }?.url ?: ""
+        val thumb = pickBestImageUrl(item.thumbnails)
+            .ifBlank { "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" }
+        val uploaderAvatar = resolveCachedAvatar(
+            item.uploaderUrl,
+            uploader,
+            pickBestImageUrl(item.uploaderAvatars)
+        )
         val views = when {
             isLive && item.viewCount >= 0 -> "${formatCount(item.viewCount)} đang xem"
             item.viewCount >= 0 -> "${formatCount(item.viewCount)} lượt xem"
@@ -165,7 +300,25 @@ object YouTubeRepository {
         }
     }
 
+    suspend fun getSearchSuggestions(query: String): JSONObject = withContext(Dispatchers.IO) {
+        ensureInit()
+        val list = JSONArray()
+        try {
+            val q = query.trim()
+            if (q.isNotEmpty()) {
+                ServiceList.YouTube.suggestionExtractor
+                    .suggestionList(q)
+                    .take(10)
+                    .forEach { if (it.isNotBlank()) list.put(it) }
+            }
+            JSONObject().put("ok", true).put("suggestions", list)
+        } catch (_: Exception) {
+            JSONObject().put("ok", true).put("suggestions", list)
+        }
+    }
+
     data class StreamBundle(
+        val cacheKey: String,
         val json: JSONObject,
         val videoUrl: String?,
         val audioUrl: String?,
@@ -186,6 +339,10 @@ object YouTubeRepository {
             } else {
                 "https://www.youtube.com/watch?v=$videoUrlOrId"
             }
+            val cacheKey = extractVideoId(url)
+            getCachedStream(cacheKey)?.let { cached ->
+                return@withContext Result.success(cached)
+            }
 
             val info = StreamInfo.getInfo(ServiceList.YouTube, url)
             val isLive = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
@@ -200,11 +357,16 @@ object YouTubeRepository {
                 )
                 .firstOrNull()
 
-            // Chọn video-only tốt nhất tối đa 1080p (ưu tiên MP4/H264 để decode phần cứng mượt)
-            val bestVideoOnly: VideoStream? = info.videoOnlyStreams
+            // Ưu tiên H.264 (avc) thật để giải mã phần cứng nhanh (tránh AV1/VP9 nằm trong container MP4)
+            // Mặc định ưu tiên tối đa 720p cho tốc độ mở siêu nhanh; nếu không có thì fallback lên <= 1080p
+            val videoOnlyCandidates = info.videoOnlyStreams
                 .filter { it.content.isNotBlank() && it.height in 1..1080 }
+            val preferredPool = videoOnlyCandidates.filter { it.height <= MAX_PREFERRED_HEIGHT }
+                .ifEmpty { videoOnlyCandidates }
+            val bestVideoOnly: VideoStream? = preferredPool
                 .sortedWith(
-                    compareByDescending<VideoStream> { it.height }
+                    compareByDescending<VideoStream> { it.codec?.startsWith("avc", ignoreCase = true) == true }
+                        .thenByDescending { it.height }
                         .thenByDescending { it.format?.name?.contains("MPEG_4", true) == true }
                 )
                 .firstOrNull()
@@ -237,10 +399,14 @@ object YouTubeRepository {
                 .forEach { related.put(streamItemToJson(it, "all")) }
 
             val ytId = extractVideoId(info.url)
-            val thumb = info.thumbnails.maxByOrNull { it.width }?.url
-                ?: "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
+            val thumb = pickBestImageUrl(info.thumbnails)
+                .ifBlank { "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" }
             val uploader = info.uploaderName ?: "YouTube"
-            val uploaderAvatar = info.uploaderAvatars.maxByOrNull { it.width }?.url ?: ""
+            val uploaderAvatar = resolveCachedAvatar(
+                info.uploaderUrl,
+                uploader,
+                pickBestImageUrl(info.uploaderAvatars)
+            )
 
             val detailJson = JSONObject().apply {
                 put("ok", true)
@@ -270,20 +436,23 @@ object YouTubeRepository {
                 put("related", related)
             }
 
-            Result.success(
-                StreamBundle(
-                    json = detailJson,
-                    videoUrl = chosenVideoUrl,
-                    audioUrl = chosenAudioUrl,
-                    fallbackUrl = bestMuxed?.content,
-                    hlsUrl = hlsUrl,
-                    isLive = isLive,
-                    title = info.name ?: "LiquidTube",
-                    uploader = uploader,
-                    thumbUrl = thumb,
-                    durationSec = if (isLive) 0 else info.duration
-                )
+            val bundle = StreamBundle(
+                cacheKey = cacheKey,
+                json = detailJson,
+                videoUrl = chosenVideoUrl,
+                audioUrl = chosenAudioUrl,
+                fallbackUrl = bestMuxed?.content,
+                hlsUrl = hlsUrl,
+                isLive = isLive,
+                title = info.name ?: "LiquidTube",
+                uploader = uploader,
+                thumbUrl = thumb,
+                durationSec = if (isLive) 0 else info.duration
             )
+            if (!isLive && (chosenVideoUrl != null || chosenAudioUrl != null)) {
+                putCachedStream(cacheKey, bundle)
+            }
+            Result.success(bundle)
         } catch (e: Exception) {
             Result.failure(e)
         }

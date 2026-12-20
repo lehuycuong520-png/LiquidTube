@@ -67,13 +67,60 @@ window.addEventListener("resize", () => {
   if (IS_ANDROID && currentWatchMode !== "none") {
     setTimeout(syncNativePlayerRect, 60);
   }
+  scheduleMiniPosition(true);
 });
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", () => {
+    scheduleMiniPosition(true);
+  });
+}
 
 window.onNativeStreamFallback = function (msg) {
   showToast(msg || "Đã chuyển sang luồng dự phòng");
 };
 
+const playerPosterOverlay = document.getElementById("playerPosterOverlay");
+const playerPosterImg = document.getElementById("playerPosterImg");
+let posterFadeTimer = null;
+
+function showPlayerPoster(thumbUrl, showSpinner = true) {
+  if (!playerPosterOverlay || !playerPosterImg) return;
+  clearTimeout(posterFadeTimer);
+  if (thumbUrl) {
+    playerPosterImg.src = thumbUrl;
+    playerPosterImg.style.display = "block";
+  } else {
+    playerPosterImg.removeAttribute("src");
+    playerPosterImg.style.display = "none";
+  }
+  playerPosterOverlay.classList.toggle("no-spinner", !showSpinner);
+  playerPosterOverlay.classList.remove("hidden", "is-fading");
+  document.getElementById("watchPlayer")?.classList.toggle("is-loading", showSpinner);
+}
+
+function hidePlayerPoster(fade = false) {
+  if (!playerPosterOverlay) return;
+  clearTimeout(posterFadeTimer);
+  document.getElementById("watchPlayer")?.classList.remove("is-loading");
+  if (!fade || playerPosterOverlay.classList.contains("hidden")) {
+    playerPosterOverlay.classList.add("hidden");
+    playerPosterOverlay.classList.remove("is-fading", "no-spinner");
+    return;
+  }
+  playerPosterOverlay.classList.add("is-fading");
+  posterFadeTimer = setTimeout(() => {
+    playerPosterOverlay.classList.add("hidden");
+    playerPosterOverlay.classList.remove("is-fading", "no-spinner");
+  }, 260);
+}
+
+window.onNativeFirstFrame = function () {
+  hidePlayerPoster(true);
+};
+
 window.onNativePlaybackError = function (msg) {
+  hidePlayerPoster(false);
   showToast(msg || "Không phát được video");
   const timeEl = document.getElementById("playerTime");
   if (timeEl) timeEl.textContent = "Lỗi phát video";
@@ -225,6 +272,19 @@ function loadPersisted() {
 
 const saved = loadPersisted();
 
+const DEMO_IDS = new Set(["v1", "v2", "v3", "v4", "v5", "v6"]);
+const DEMO_CHANNELS = new Set(["NewPipe Studio", "Chillhop VN"]);
+
+const initialSavedIds = IS_ANDROID
+  ? (Array.isArray(saved?.savedIds) ? saved.savedIds.filter((id) => !DEMO_IDS.has(id)) : [])
+  : (saved?.savedIds || ["v2"]);
+const initialHistoryIds = IS_ANDROID
+  ? (Array.isArray(saved?.historyIds) ? saved.historyIds.filter((id) => !DEMO_IDS.has(id)) : [])
+  : (Array.isArray(saved?.historyIds) ? saved.historyIds : []);
+const initialSubChannels = IS_ANDROID
+  ? (Array.isArray(saved?.subscribedChannels) ? saved.subscribedChannels.filter((ch) => !DEMO_CHANNELS.has(ch)) : [])
+  : (saved?.subscribedChannels || ["NewPipe Studio", "Chillhop VN"]);
+
 const state = {
   tab: "home",
   libraryTab: "saved",
@@ -240,12 +300,15 @@ const state = {
   searchResults: null,
   relatedVideos: [],
   likedIds: new Set(saved?.likedIds || []),
-  savedIds: new Set(saved?.savedIds || ["v2"]),
-  historyIds: Array.isArray(saved?.historyIds) ? saved.historyIds : [],
+  savedIds: new Set(initialSavedIds),
+  historyIds: initialHistoryIds,
+  searchHistory: Array.isArray(saved?.searchHistory)
+    ? saved.searchHistory.filter((q) => typeof q === "string" && q.trim()).slice(0, 15)
+    : [],
   customVideos: Array.isArray(saved?.customVideos)
     ? saved.customVideos.filter((v) => v && typeof v.ytId === "string" && /^[a-zA-Z0-9_-]{11}$/.test(v.ytId))
     : [],
-  subscribedChannels: new Set(saved?.subscribedChannels || ["NewPipe Studio", "Chillhop VN"]),
+  subscribedChannels: new Set(initialSubChannels),
   selectedSubChannel: null,
   activeVideo: null
 };
@@ -259,6 +322,7 @@ function persistState() {
         likedIds: [...state.likedIds],
         savedIds: [...state.savedIds],
         historyIds: state.historyIds.slice(0, 30),
+        searchHistory: state.searchHistory.slice(0, 15),
         customVideos: state.customVideos.slice(0, 30),
         subscribedChannels: [...state.subscribedChannels]
       })
@@ -328,6 +392,7 @@ const chipsBar = document.getElementById("chipsBar");
 const searchOverlay = document.getElementById("searchOverlay");
 const searchInput = document.getElementById("searchInput");
 const clearSearchBtn = document.getElementById("clearSearchBtn");
+const searchDropdown = document.getElementById("searchDropdown");
 const dockLens = document.getElementById("dockLens");
 const watchSheet = document.getElementById("watchSheet");
 const watchBody = document.getElementById("watchBody");
@@ -389,15 +454,16 @@ function renderVideoCard(v) {
 
   const thumbSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${escapeHtml(v.ytId)}/hqdefault.jpg` : "");
   const thumbContent = thumbSrc
-    ? `<img class="yt-thumb-img" src="${escapeHtml(thumbSrc)}" alt="${safeTitle}" loading="lazy" data-fallback-gradient="${escapeHtml(v.gradient)}" />`
+    ? `<img class="yt-thumb-img" src="${escapeHtml(thumbSrc)}" alt="${safeTitle}" loading="lazy" referrerpolicy="no-referrer" data-fallback-gradient="${escapeHtml(v.gradient)}" />`
     : `<div class="yt-thumb-art" style="background: ${v.gradient};">
         <span class="yt-thumb-emoji">${v.emoji}</span>
         <span class="yt-thumb-tag">${escapeHtml(v.tag)}</span>
       </div>`;
 
-  const avatarHtml = v.avatarUrl
-    ? `<img class="yt-avatar" src="${escapeHtml(v.avatarUrl)}" alt="${escapeHtml(v.avatar)}" style="object-fit:cover;background:${v.avatarColor};" />`
-    : `<div class="yt-avatar" style="background:${v.avatarColor}">${escapeHtml(v.avatar)}</div>`;
+  const avatarInner = v.avatarUrl
+    ? `<img class="avatar-img" src="${escapeHtml(v.avatarUrl)}" alt="${escapeHtml(v.avatar)}" loading="lazy" referrerpolicy="no-referrer" data-fallback-initials="${escapeHtml(v.avatar)}" />`
+    : escapeHtml(v.avatar);
+  const avatarHtml = `<div class="yt-avatar" style="background:${v.avatarColor}" data-channel-url="${escapeHtml(v.channelUrl || "")}" data-channel-name="${escapeHtml(v.channel || "")}" data-fallback-initials="${escapeHtml(v.avatar)}">${avatarInner}</div>`;
 
   return `
     <article class="yt-video-card" data-video-id="${safeId}">
@@ -436,6 +502,7 @@ async function fetchAndroidFeed(category) {
   if (res && res.ok && Array.isArray(res.items)) {
     state.liveFeedItems = res.items;
     state.liveFeedError = "";
+    requestMissingChannelAvatars(res.items);
   } else {
     state.liveFeedError = (res && res.error) || "Không tải được danh sách YouTube";
   }
@@ -454,11 +521,64 @@ async function runAndroidSearch(query) {
     state.searchResults = res.items;
     state.liveFeedItems = res.items;
     state.liveFeedError = "";
+    requestMissingChannelAvatars(res.items);
   } else {
     state.liveFeedError = (res && res.error) || "Lỗi tìm kiếm YouTube";
   }
   if (state.tab === "home") renderHomeTab();
 }
+
+function requestMissingChannelAvatars(items) {
+  if (!IS_ANDROID || !Array.isArray(items) || typeof window.AndroidApp?.fetchChannelAvatars !== "function") return;
+  const missing = [...new Set(
+    items
+      .filter((v) => v && !v.avatarUrl && v.channelUrl)
+      .map((v) => v.channelUrl)
+  )];
+  if (missing.length > 0) {
+    window.AndroidApp.fetchChannelAvatars(JSON.stringify(missing));
+  }
+}
+
+function setWatchAvatar(v) {
+  const avatarEl = document.getElementById("watchAvatar");
+  if (!avatarEl || !v) return;
+  avatarEl.style.background = v.avatarColor || "#cc2222";
+  avatarEl.dataset.channelUrl = v.channelUrl || "";
+  avatarEl.dataset.fallbackInitials = v.avatar || "YT";
+  if (v.avatarUrl) {
+    avatarEl.innerHTML = `<img class="avatar-img" src="${escapeHtml(v.avatarUrl)}" alt="${escapeHtml(v.avatar || "YT")}" referrerpolicy="no-referrer" data-fallback-initials="${escapeHtml(v.avatar || "YT")}" />`;
+  } else {
+    avatarEl.textContent = v.avatar || "YT";
+  }
+}
+
+window.onNativeChannelAvatars = function (avatarMap) {
+  if (!avatarMap || typeof avatarMap !== "object") return;
+  const updateList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const v of list) {
+      if (v && !v.avatarUrl && v.channelUrl && avatarMap[v.channelUrl]) {
+        v.avatarUrl = avatarMap[v.channelUrl];
+      }
+    }
+  };
+  updateList(state.liveFeedItems);
+  updateList(state.searchResults);
+  updateList(state.relatedVideos);
+  updateList(state.customVideos);
+  if (state.activeVideo && !state.activeVideo.avatarUrl && avatarMap[state.activeVideo.channelUrl]) {
+    state.activeVideo.avatarUrl = avatarMap[state.activeVideo.channelUrl];
+    setWatchAvatar(state.activeVideo);
+  }
+  document.querySelectorAll("[data-channel-url]").forEach((el) => {
+    const url = el.dataset.channelUrl;
+    if (!url || !avatarMap[url] || el.querySelector("img.avatar-img")) return;
+    const initials = el.dataset.fallbackInitials || "YT";
+    const dot = el.querySelector(".sub-dot");
+    el.innerHTML = `<img class="avatar-img" src="${escapeHtml(avatarMap[url])}" alt="${escapeHtml(initials)}" loading="lazy" referrerpolicy="no-referrer" data-fallback-initials="${escapeHtml(initials)}" />${dot ? '<span class="sub-dot"></span>' : ""}`;
+  });
+};
 
 function renderHomeTab() {
   chipsBar.classList.remove("hidden");
@@ -553,8 +673,8 @@ function renderSubscriptionsTab() {
         .map(
           (c) => `
         <div class="sub-circle-item" data-sub-filter="${escapeHtml(c.channel)}" style="opacity:${!state.selectedSubChannel || state.selectedSubChannel === c.channel ? 1 : 0.45}">
-          <div class="sub-circle-avatar" style="background:${c.avatarColor}">
-            ${escapeHtml(c.avatar)}
+          <div class="sub-circle-avatar" style="background:${c.avatarColor}" data-channel-url="${escapeHtml(c.channelUrl || "")}" data-fallback-initials="${escapeHtml(c.avatar)}">
+            ${c.avatarUrl ? `<img class="avatar-img" src="${escapeHtml(c.avatarUrl)}" alt="${escapeHtml(c.avatar)}" loading="lazy" referrerpolicy="no-referrer" data-fallback-initials="${escapeHtml(c.avatar)}" />` : escapeHtml(c.avatar)}
             <span class="sub-dot"></span>
           </div>
           <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%;">${escapeHtml(c.channel)}</span>
@@ -574,15 +694,18 @@ function renderLibraryTab() {
   screenContent.classList.add("no-chips");
   const allVideos = getAllVideos();
 
+  const savedVideos = allVideos.filter((v) => state.savedIds.has(v.id));
+  const historyVideos = state.historyIds
+    .map((id) => findVideoById(id))
+    .filter(Boolean);
+
   let listVideos = [];
   let emptyText = "";
   if (state.libraryTab === "saved") {
-    listVideos = allVideos.filter((v) => state.savedIds.has(v.id));
-    emptyText = "Chưa có video nào được lưu. Bấm biểu tượng ☆ để thêm vào Xem sau.";
+    listVideos = savedVideos;
+    emptyText = "Chưa có video nào được lưu. Bấm biểu tượng đánh dấu để thêm vào Xem sau.";
   } else {
-    listVideos = state.historyIds
-      .map((id) => findVideoById(id))
-      .filter(Boolean);
+    listVideos = historyVideos;
     emptyText = "Lịch sử xem đang trống.";
   }
 
@@ -606,13 +729,13 @@ function renderLibraryTab() {
             <path d="M10 11v6M14 11v6"/>
             <path d="M9 6V4h6v2"/>
           </svg>
-          <span>Xóa lịch sử (${state.historyIds.length})</span>
+          <span>Xóa lịch sử (${historyVideos.length})</span>
         </button>
       </div>
 
       <div class="lib-tabs">
-        <button class="lib-tab-btn ${state.libraryTab === "saved" ? "active" : ""}" data-lib-tab="saved" type="button">Đã lưu (${state.savedIds.size})</button>
-        <button class="lib-tab-btn ${state.libraryTab === "history" ? "active" : ""}" data-lib-tab="history" type="button">Đã xem (${state.historyIds.length})</button>
+        <button class="lib-tab-btn ${state.libraryTab === "saved" ? "active" : ""}" data-lib-tab="saved" type="button">Đã lưu (${savedVideos.length})</button>
+        <button class="lib-tab-btn ${state.libraryTab === "history" ? "active" : ""}" data-lib-tab="history" type="button">Đã xem (${historyVideos.length})</button>
       </div>
 
       <div class="lib-list">
@@ -651,6 +774,7 @@ let miniCloseTimer = null;
 
 function clearWatchTransitionClasses() {
   clearTimeout(watchTransitionTimer);
+  phoneFrame.classList.remove("is-swipe-minimizing");
   watchSheet.classList.remove("is-minimizing", "is-closing", "is-dragging", "is-snap-back", "from-mini");
   watchSheet.style.transform = "";
   watchSheet.style.borderRadius = "";
@@ -708,6 +832,8 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
     document.getElementById("saveBtn").classList.remove("hidden");
 
     playerEl.style.background = "transparent";
+    const posterSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${v.ytId}/hqdefault.jpg` : "");
+    showPlayerPoster(posterSrc);
     setPlayPauseIcon(true);
     timeEl.textContent = "Đang tải luồng phát...";
     timeEl.classList.remove("live");
@@ -715,9 +841,7 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
 
     document.getElementById("watchTitle").textContent = v.title;
     document.getElementById("watchMeta").textContent = `${v.views || ""}${v.date ? ` · ${v.date}` : ""}`;
-    const avatar = document.getElementById("watchAvatar");
-    avatar.textContent = v.avatar || "YT";
-    avatar.style.background = v.avatarColor || "#cc2222";
+    setWatchAvatar(v);
     document.getElementById("watchChannelName").textContent = v.channel || "YouTube";
     document.getElementById("watchChannelSubs").textContent = v.subs || "Đang lấy dữ liệu...";
     document.getElementById("upnextList").innerHTML = `<div class="loading-state"><div class="spinner"></div><div>Đang tải video đề xuất...</div></div>`;
@@ -741,12 +865,13 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
     callNativeAsync("playVideo", targetUrl).then((detail) => {
       if (!state.activeVideo || state.activeVideo.id !== v.id) return;
       if (!detail || !detail.ok) {
+        hidePlayerPoster(false);
         showToast((detail && detail.error) || "Không phát được video");
         timeEl.textContent = "Lỗi tải luồng";
         return;
       }
-      // Cập nhật metadata thật & danh sách liên quan
-      const merged = { ...v, ...detail };
+      // Cập nhật metadata thật & danh sách liên quan (giữ lại avatarUrl nếu detail trả rỗng)
+      const merged = { ...v, ...detail, avatarUrl: detail.avatarUrl || v.avatarUrl || "" };
       state.activeVideo = merged;
       const idx = state.customVideos.findIndex((item) => item.id === merged.id);
       if (idx >= 0) {
@@ -755,6 +880,7 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
       }
       document.getElementById("watchTitle").textContent = merged.title;
       document.getElementById("watchMeta").textContent = `${merged.views || ""}${merged.date ? ` · ${merged.date}` : ""}${merged.quality ? ` · ${merged.quality}` : ""}`;
+      setWatchAvatar(merged);
       document.getElementById("watchChannelName").textContent = merged.channel;
       document.getElementById("watchChannelSubs").textContent = merged.subs || "";
       updateWatchButtons();
@@ -762,6 +888,7 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
       if (Array.isArray(detail.related)) {
         state.relatedVideos = detail.related;
         document.getElementById("upnextList").innerHTML = detail.related.map(renderVideoCard).join("");
+        requestMissingChannelAvatars(detail.related);
       }
       syncNativePlayerRect();
     });
@@ -770,6 +897,7 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
 
   // Nếu là video YouTube thật trên web -> nhúng youtube-nocookie.com bằng createElement an toàn
   if (v.ytId) {
+    hidePlayerPoster(false);
     ambientGlow.style.background = "linear-gradient(135deg, rgba(255,45,32,0.55), rgba(40,40,48,0.4))";
     embedContainer.innerHTML = "";
     const iframe = document.createElement("iframe");
@@ -802,6 +930,7 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
     return;
   }
 
+  hidePlayerPoster(false);
   ambientGlow.style.background = v.gradient;
   embedContainer.classList.add("hidden");
   embedContainer.innerHTML = "";
@@ -874,6 +1003,7 @@ function closeWatch(instant = false) {
   clearWatchTransitionClasses();
   clearTimeout(miniCloseTimer);
 
+  hidePlayerPoster(false);
   embedContainer.innerHTML = "";
   embedContainer.classList.add("hidden");
   currentWatchMode = "none";
@@ -911,6 +1041,7 @@ function minimizeWatch() {
   const playerEl = document.getElementById("watchPlayer");
   playerEl.classList.remove("is-css-fullscreen", "fs-exiting");
   document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
+  hidePlayerPoster(false);
   embedContainer.innerHTML = "";
   embedContainer.classList.add("hidden");
 
@@ -929,7 +1060,7 @@ function minimizeWatch() {
   const thumbSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${escapeHtml(v.ytId)}/hqdefault.jpg` : "");
   if (thumbSrc) {
     miniThumb.style.background = v.gradient;
-    miniThumb.innerHTML = `<img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(v.title)}" />`;
+    miniThumb.innerHTML = `<img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(v.title)}" referrerpolicy="no-referrer" />`;
   } else {
     miniThumb.style.background = v.gradient;
     miniThumb.innerHTML = "";
@@ -941,6 +1072,7 @@ function minimizeWatch() {
   watchSheet.classList.add("is-minimizing");
   clearTimeout(miniCloseTimer);
   miniPlayer.classList.remove("is-hiding", "hidden");
+  applyMiniPosition(false);
 
   watchTransitionTimer = setTimeout(() => {
     watchSheet.classList.add("hidden");
@@ -993,6 +1125,7 @@ function setChromeHidden(hidden) {
   if (IS_ANDROID && currentWatchMode === "mini") {
     setTimeout(syncNativePlayerRect, 300);
   }
+  scheduleMiniPosition(true);
 }
 
 // Ẩn header, chip danh mục & dock khi cuộn xuống; hiện lại khi cuộn lên
@@ -1021,6 +1154,162 @@ screenContent.addEventListener(
 function setSearchOpen(open) {
   phoneFrame.classList.toggle("search-open", open);
   searchOverlay.classList.toggle("hidden", !open);
+  if (open) {
+    renderSearchDropdown(searchInput.value);
+  } else if (searchDropdown) {
+    searchDropdown.classList.add("hidden");
+  }
+  scheduleMiniPosition(true);
+}
+
+const CLOCK_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><polyline points="12 7.5 12 12 15 13.8"/></svg>`;
+const SEARCH_ICO_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><line x1="15.8" y1="15.8" x2="20.2" y2="20.2"/></svg>`;
+const FILL_ARROW_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="17" x2="7" y2="7"/><polyline points="7 15 7 7 15 7"/></svg>`;
+const REMOVE_X_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>`;
+
+let suggestTimer = null;
+let suggestSeq = 0;
+
+function addSearchHistory(query) {
+  const q = String(query || "").trim();
+  if (!q) return;
+  state.searchHistory = [q, ...state.searchHistory.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 15);
+  persistState();
+}
+
+function submitSearchQuery(rawQuery) {
+  const raw = String(rawQuery || "").trim();
+  if (!raw) return;
+  const ytId = extractYouTubeId(raw);
+  if (ytId) {
+    setSearchOpen(false);
+    resetSearch();
+    openWatch(null, ytId);
+    return;
+  }
+  addSearchHistory(raw);
+  searchInput.value = raw;
+  clearSearchBtn.classList.remove("hidden");
+  setSearchOpen(false);
+  state.tab = "home";
+  setActiveNavTab("home");
+  screenContent.scrollTop = 0;
+  if (IS_ANDROID) {
+    runAndroidSearch(raw);
+  } else {
+    state.search = raw.toLowerCase();
+    closeWatch(true);
+  }
+}
+
+function renderSearchDropdown(rawQuery, remoteSuggestions = null) {
+  if (!searchDropdown || searchOverlay.classList.contains("hidden")) return;
+  const q = String(rawQuery || "").trim();
+  const qLower = q.toLowerCase();
+
+  if (!q) {
+    if (!state.searchHistory.length) {
+      searchDropdown.innerHTML = `<div class="search-dropdown-empty">Chưa có lịch sử tìm kiếm. Nhập từ khóa hoặc dán link YouTube.</div>`;
+    } else {
+      searchDropdown.innerHTML = `
+        <div class="search-dropdown-header">
+          <span>Tìm kiếm gần đây</span>
+          <button class="search-clear-all-btn" data-clear-search-history="1" type="button">Xóa tất cả</button>
+        </div>
+        ${state.searchHistory
+          .map(
+            (item) => `
+          <div class="search-suggest-row" data-suggest-run="${escapeHtml(item)}" role="option">
+            <span class="search-suggest-ico">${CLOCK_SVG}</span>
+            <span class="search-suggest-text">${escapeHtml(item)}</span>
+            <button class="search-suggest-action" data-remove-history="${escapeHtml(item)}" title="Xóa khỏi lịch sử" aria-label="Xóa" type="button">${REMOVE_X_SVG}</button>
+          </div>
+        `
+          )
+          .join("")}
+      `;
+    }
+    searchDropdown.classList.remove("hidden");
+    return;
+  }
+
+  // Đang nhập chữ: kết hợp lịch sử khớp + đề xuất (YouTube thật trên Android / local trên Web)
+  const historyMatches = state.searchHistory.filter((h) => h.toLowerCase().includes(qLower)).slice(0, 3);
+  const seen = new Set(historyMatches.map((h) => h.toLowerCase()));
+  let suggestions = [];
+  if (Array.isArray(remoteSuggestions)) {
+    suggestions = remoteSuggestions.filter((s) => s && !seen.has(s.toLowerCase()));
+  } else if (!IS_ANDROID) {
+    const localPool = [];
+    for (const v of getAllVideos()) {
+      if (v.title.toLowerCase().includes(qLower)) localPool.push(v.title);
+      if (v.channel.toLowerCase().includes(qLower)) localPool.push(v.channel);
+    }
+    suggestions = [...new Set(localPool)].filter((s) => !seen.has(s.toLowerCase())).slice(0, 8);
+  }
+
+  const rows = [
+    ...historyMatches.map((item) => ({ text: item, isHistory: true })),
+    ...suggestions.map((item) => ({ text: item, isHistory: false }))
+  ];
+
+  if (!rows.length) {
+    searchDropdown.innerHTML = `
+      <div class="search-suggest-row" data-suggest-run="${escapeHtml(q)}" role="option">
+        <span class="search-suggest-ico">${SEARCH_ICO_SVG}</span>
+        <span class="search-suggest-text">${escapeHtml(q)}</span>
+      </div>
+    `;
+  } else {
+    searchDropdown.innerHTML = rows
+      .map(
+        (r) => `
+      <div class="search-suggest-row" data-suggest-run="${escapeHtml(r.text)}" role="option">
+        <span class="search-suggest-ico">${r.isHistory ? CLOCK_SVG : SEARCH_ICO_SVG}</span>
+        <span class="search-suggest-text">${escapeHtml(r.text)}</span>
+        <button class="search-suggest-action" data-suggest-fill="${escapeHtml(r.text)}" title="Điền vào ô tìm kiếm" aria-label="Điền" type="button">${FILL_ARROW_SVG}</button>
+      </div>
+    `
+      )
+      .join("");
+  }
+  searchDropdown.classList.remove("hidden");
+}
+
+if (searchDropdown) {
+  searchDropdown.addEventListener("click", (e) => {
+    const clearAll = e.target.closest("[data-clear-search-history]");
+    if (clearAll) {
+      e.stopPropagation();
+      state.searchHistory = [];
+      persistState();
+      renderSearchDropdown("");
+      return;
+    }
+    const rmBtn = e.target.closest("[data-remove-history]");
+    if (rmBtn) {
+      e.stopPropagation();
+      const target = rmBtn.dataset.removeHistory;
+      state.searchHistory = state.searchHistory.filter((item) => item !== target);
+      persistState();
+      renderSearchDropdown(searchInput.value);
+      return;
+    }
+    const fillBtn = e.target.closest("[data-suggest-fill]");
+    if (fillBtn) {
+      e.stopPropagation();
+      const text = fillBtn.dataset.suggestFill;
+      searchInput.value = text;
+      clearSearchBtn.classList.toggle("hidden", !text);
+      searchInput.focus();
+      searchInput.dispatchEvent(new Event("input"));
+      return;
+    }
+    const row = e.target.closest("[data-suggest-run]");
+    if (row) {
+      submitSearchQuery(row.dataset.suggestRun);
+    }
+  });
 }
 
 // Navigation listeners
@@ -1068,33 +1357,36 @@ document.getElementById("closeSearchBtn").addEventListener("click", () => {
 });
 
 searchInput.addEventListener("input", () => {
+  const val = searchInput.value;
+  const trimmed = val.trim();
+  clearSearchBtn.classList.toggle("hidden", !trimmed);
+
   if (IS_ANDROID) {
-    clearSearchBtn.classList.toggle("hidden", !searchInput.value.trim());
+    renderSearchDropdown(trimmed);
+    clearTimeout(suggestTimer);
+    if (!trimmed) return;
+    const reqSeq = ++suggestSeq;
+    suggestTimer = setTimeout(async () => {
+      const res = await callNativeAsync("getSearchSuggestions", trimmed);
+      if (reqSeq !== suggestSeq || searchOverlay.classList.contains("hidden")) return;
+      if (res && res.ok && Array.isArray(res.suggestions)) {
+        renderSearchDropdown(trimmed, res.suggestions);
+      }
+    }, 180);
     return;
   }
-  state.search = searchInput.value.trim().toLowerCase();
-  clearSearchBtn.classList.toggle("hidden", !state.search);
+
+  state.search = trimmed.toLowerCase();
+  renderSearchDropdown(trimmed);
   state.tab = "home";
   setActiveNavTab("home");
   screenContent.scrollTop = 0;
-  closeWatch();
+  renderHomeTab();
 });
 
 searchInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
-    const raw = searchInput.value.trim();
-    const ytId = extractYouTubeId(raw);
-    if (ytId) {
-      setSearchOpen(false);
-      resetSearch();
-      openWatch(null, ytId);
-    } else if (IS_ANDROID && raw) {
-      setSearchOpen(false);
-      state.tab = "home";
-      setActiveNavTab("home");
-      screenContent.scrollTop = 0;
-      runAndroidSearch(raw);
-    }
+    submitSearchQuery(searchInput.value);
   } else if (e.key === "Escape") {
     document.getElementById("closeSearchBtn").click();
   }
@@ -1102,6 +1394,8 @@ searchInput.addEventListener("keydown", (e) => {
 
 clearSearchBtn.addEventListener("click", () => {
   resetSearch();
+  renderSearchDropdown("");
+  searchInput.focus();
   render();
 });
 
@@ -1180,8 +1474,143 @@ document.getElementById("closeWatchBtn").addEventListener("click", (e) => {
   minimizeWatch();
 });
 
-// Miniplayer controls (bấm vào khung thu nhỏ để bung mượt lại video, bấm ⏸/▶ hoặc ✕)
+// Miniplayer controls (bấm để bung lại video, kéo để hút gọn vào 4 góc màn hình bằng GPU translate3d)
+let miniPos = { side: "right", vSide: "bottom" }; // 4 góc: left/right × top/bottom
+let miniX = 0;
+let miniY = 0;
+let miniRafId = null;
+let suppressMiniClick = false;
+
+function getMiniBounds() {
+  const margin = 10;
+  const frameW = phoneFrame.clientWidth || window.innerWidth;
+  const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const frameH = Math.min(phoneFrame.clientHeight || window.innerHeight, vvH);
+  const miniW = miniPlayer.offsetWidth || 156;
+  const miniH = miniPlayer.offsetHeight || 88;
+  const cs = getComputedStyle(document.documentElement);
+  const safeTop = parseFloat(cs.getPropertyValue("--safe-top")) || 0;
+  const safeBottom = parseFloat(cs.getPropertyValue("--safe-bottom")) || 0;
+
+  const isSearchOpen = phoneFrame.classList.contains("search-open");
+  const isChromeHidden = phoneFrame.classList.contains("chrome-hidden");
+  const topGlassBar = document.getElementById("topGlassBar");
+  const topBarReserve = isSearchOpen
+    ? safeTop + 48
+    : isChromeHidden
+      ? safeTop
+      : (topGlassBar ? topGlassBar.offsetHeight : safeTop + 88);
+
+  const dockReserve = isSearchOpen || isChromeHidden ? 0 : 48;
+  const keyboardOpen = window.innerHeight - vvH > 120;
+  const effectiveBottomSafe = keyboardOpen ? 0 : safeBottom;
+
+  const minTop = topBarReserve + margin;
+  const maxTop = Math.max(minTop, frameH - miniH - dockReserve - effectiveBottomSafe - margin);
+  const leftEdge = margin;
+  const rightEdge = Math.max(margin, frameW - miniW - margin);
+  return { minTop, maxTop, leftEdge, rightEdge, frameW, frameH, miniW, miniH };
+}
+
+function scheduleMiniPosition(animate = true) {
+  if (miniRafId !== null) return;
+  miniRafId = requestAnimationFrame(() => {
+    miniRafId = null;
+    applyMiniPosition(animate);
+  });
+}
+
+function applyMiniPosition(animate = false) {
+  if (!miniPos || miniPlayer.classList.contains("hidden")) return;
+  const b = getMiniBounds();
+  miniX = Math.round(miniPos.side === "left" ? b.leftEdge : b.rightEdge);
+  miniY = Math.round(miniPos.vSide === "top" ? b.minTop : b.maxTop);
+  if (!animate) {
+    miniPlayer.style.transition = "none";
+    miniPlayer.style.transform = `translate3d(${miniX}px, ${miniY}px, 0)`;
+    void miniPlayer.offsetWidth;
+    miniPlayer.style.transition = "";
+  } else {
+    miniPlayer.style.transform = `translate3d(${miniX}px, ${miniY}px, 0)`;
+  }
+}
+
+(function attachDraggableMiniPlayer() {
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let originX = 0;
+  let originY = 0;
+  let curX = 0;
+  let curY = 0;
+  let dragging = false;
+
+  miniPlayer.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target.closest("#miniPlayPauseBtn, #miniCloseBtn")) return;
+    pointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    originX = miniX;
+    originY = miniY;
+    curX = originX;
+    curY = originY;
+    dragging = false;
+    try {
+      miniPlayer.setPointerCapture(pointerId);
+    } catch {
+      // Bỏ qua nếu trình duyệt không hỗ trợ capture
+    }
+  });
+
+  miniPlayer.addEventListener("pointermove", (e) => {
+    if (pointerId === null || e.pointerId !== pointerId) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (!dragging && Math.hypot(dx, dy) >= 6) {
+      dragging = true;
+      suppressMiniClick = true;
+      miniPlayer.classList.add("is-dragging");
+    }
+    if (!dragging) return;
+    const b = getMiniBounds();
+    curX = Math.min(b.rightEdge, Math.max(b.leftEdge, originX + dx));
+    curY = Math.min(b.maxTop, Math.max(b.minTop, originY + dy));
+    miniPlayer.style.transform = `translate3d(${curX.toFixed(1)}px, ${curY.toFixed(1)}px, 0) scale(1.04)`;
+  });
+
+  function finishMiniDrag(e) {
+    if (pointerId === null || e.pointerId !== pointerId) return;
+    try {
+      miniPlayer.releasePointerCapture(pointerId);
+    } catch {
+      // Bỏ qua
+    }
+    pointerId = null;
+    if (!dragging) return;
+    dragging = false;
+    miniPlayer.classList.remove("is-dragging");
+    const b = getMiniBounds();
+    const centerX = curX + b.miniW / 2;
+    const centerY = curY + b.miniH / 2;
+    const side = centerX < b.frameW / 2 ? "left" : "right";
+    const vSide = centerY < (b.minTop + b.maxTop + b.miniH) / 2 ? "top" : "bottom";
+    miniPos = { side, vSide };
+    applyMiniPosition(true);
+    setTimeout(() => {
+      suppressMiniClick = false;
+    }, 80);
+  }
+
+  miniPlayer.addEventListener("pointerup", finishMiniDrag);
+  miniPlayer.addEventListener("pointercancel", finishMiniDrag);
+})();
+
 miniPlayer.addEventListener("click", () => {
+  if (suppressMiniClick) {
+    suppressMiniClick = false;
+    return;
+  }
   if (state.activeVideo) {
     if (IS_ANDROID) {
       clearWatchTransitionClasses();
@@ -1321,10 +1750,10 @@ document.getElementById("saveBtn").addEventListener("click", () => {
 document.getElementById("bgPlayBtn").addEventListener("click", () => {
   if (IS_ANDROID) {
     window.AndroidApp.enableBackgroundAudio();
-    showToast("Đang phát nền (âm thanh)");
+    showToast("Đang thu nhỏ video ra ngoài màn hình");
     return;
   }
-  showToast("Phát nền tắt màn hình chỉ hỗ trợ trên app Android APK");
+  showToast("Thu nhỏ video ra ngoài màn hình (PiP) chỉ hỗ trợ trên app Android APK");
 });
 
 document.getElementById("shareBtn").addEventListener("click", async () => {
@@ -1542,6 +1971,7 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
   let startX = 0;
   let dragging = false;
   let dragDy = 0;
+  let snapRestoreTimer = null;
 
   playerEl.addEventListener(
     "touchstart",
@@ -1549,6 +1979,7 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
       if (e.touches.length !== 1) return;
       if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) return;
       if (e.target.closest("#playerScrubber")) return;
+      clearTimeout(snapRestoreTimer);
       startY = e.touches[0].clientY;
       startX = e.touches[0].clientX;
       dragging = false;
@@ -1564,18 +1995,29 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
       if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) return;
       const dy = e.touches[0].clientY - startY;
       const dx = Math.abs(e.touches[0].clientX - startX);
-      if (!dragging && dy > 14 && dy > dx * 1.3) {
+      if (!dragging && dy > 14 && dy > dx * 1.1) {
         dragging = true;
+        clearTimeout(snapRestoreTimer);
+        phoneFrame.classList.add("is-swipe-minimizing");
         watchSheet.classList.add("is-dragging");
+        // Trên Android, PlayerView native không co theo CSS -> tạm ẩn và hiện ảnh bìa sạch (không vòng xoay)
+        if (IS_ANDROID && state.activeVideo) {
+          const av = state.activeVideo;
+          showPlayerPoster(av.thumbUrl || (av.ytId ? `https://i.ytimg.com/vi/${av.ytId}/hqdefault.jpg` : ""), false);
+          window.AndroidApp.setPlayerRect(0, 0, 0, 0, false, false);
+        }
       }
       if (dragging && dy > 0) {
         dragDy = dy;
-        const progress = Math.min(1, dy / 260);
-        const scale = 1 - progress * 0.22;
-        const radius = progress * 24;
-        watchSheet.style.transform = `translate3d(0, ${dy * 0.72}px, 0) scale(${scale.toFixed(3)})`;
+        const frameW = phoneFrame.clientWidth || window.innerWidth;
+        const progress = Math.min(1, dy / 280);
+        const scale = 1 - progress * 0.52;
+        const tx = progress * (frameW * 0.24);
+        const ty = dy * 0.75;
+        const radius = progress * 18;
+        watchSheet.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
         watchSheet.style.borderRadius = `${radius.toFixed(1)}px`;
-        watchSheet.style.opacity = `${(1 - progress * 0.22).toFixed(3)}`;
+        watchSheet.style.opacity = "1";
         if (e.cancelable) e.preventDefault();
       }
     },
@@ -1586,14 +2028,25 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
     if (!dragging) return;
     dragging = false;
     if (dragDy > 82) {
+      phoneFrame.classList.remove("is-swipe-minimizing");
       minimizeWatch();
     } else {
+      phoneFrame.classList.remove("is-swipe-minimizing");
       watchSheet.classList.remove("is-dragging");
       watchSheet.classList.add("is-snap-back");
       watchSheet.style.transform = "";
       watchSheet.style.borderRadius = "";
       watchSheet.style.opacity = "";
       setTimeout(() => watchSheet.classList.remove("is-snap-back"), 440);
+      if (IS_ANDROID) {
+        clearTimeout(snapRestoreTimer);
+        snapRestoreTimer = setTimeout(() => {
+          if (!dragging && currentWatchMode === "open") {
+            syncNativePlayerRect();
+            hidePlayerPoster(true);
+          }
+        }, 420);
+      }
     }
     dragDy = 0;
   }
@@ -1607,6 +2060,17 @@ document.getElementById("phoneFrame").addEventListener(
   "error",
   (e) => {
     const img = e.target;
+    if (img instanceof HTMLImageElement && img.classList.contains("avatar-img")) {
+      const parent = img.parentElement;
+      const initials = img.dataset.fallbackInitials || "YT";
+      if (parent) {
+        img.remove();
+        const dot = parent.querySelector(".sub-dot");
+        parent.textContent = initials;
+        if (dot) parent.appendChild(dot);
+      }
+      return;
+    }
     if (img instanceof HTMLImageElement && img.classList.contains("yt-thumb-img")) {
       const box = img.parentElement;
       if (box) {

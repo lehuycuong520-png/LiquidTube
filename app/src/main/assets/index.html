@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LiquidTube · Liquid Glass (9:16)</title>
-  <link rel="stylesheet" href="styles.css?v=41" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FF3B30'/%3E%3Cstop offset='100%25' stop-color='%23FF2D55'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='28' height='28' rx='7.5' fill='url(%23g)'/%3E%3Cpath d='M11 8.8a1.15 1.15 0 0 1 1.75-.98l7.6 5.2a1.15 1.15 0 0 1 0 1.96l-7.6 5.2A1.15 1.15 0 0 1 11 19.2V8.8z' fill='%23FFF'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css?v=56" />
 </head>
 <body>
   <!-- ========== KHUNG MÀN HÌNH ĐIỆN THOẠI TỈ LỆ 9:16 ========== -->
@@ -31,27 +32,26 @@
           <!-- Logo Apple squircle -->
           <button class="header-pill yt-brand" id="brandHome" title="Về Trang chủ" type="button">
             <span class="yt-play-icon" aria-hidden="true">
-              <svg viewBox="0 0 28 28" width="24" height="24">
+              <svg viewBox="0 0 36 24" width="36" height="24">
                 <defs>
                   <linearGradient id="ltLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stop-color="#FF3B30" />
                     <stop offset="100%" stop-color="#FF2D55" />
                   </linearGradient>
                 </defs>
-                <rect width="28" height="28" rx="7.5" fill="url(#ltLogoGrad)" />
-                <path d="M11 8.8a1.15 1.15 0 0 1 1.75-.98l7.6 5.2a1.15 1.15 0 0 1 0 1.96l-7.6 5.2A1.15 1.15 0 0 1 11 19.2V8.8z" fill="#FFFFFF" />
+                <rect width="36" height="24" rx="12" fill="url(#ltLogoGrad)" />
+                <path d="M15 7.6a.95.95 0 0 1 1.45-.81l6.7 4.4a.95.95 0 0 1 0 1.62l-6.7 4.4a.95.95 0 0 1-1.45-.81V7.6z" fill="#FFFFFF" />
               </svg>
             </span>
-            <span class="yt-brand-text">LiquidTube</span>
           </button>
 
-          <!-- Nút tìm kiếm dạng thanh ngang -->
-          <button class="header-circle-btn" id="openSearchBtn" title="Tìm trên YouTube" aria-label="Tìm kiếm" type="button">
+          <!-- Nút tìm kiếm dạng viên thuốc gọn -->
+          <button class="header-circle-btn" id="openSearchBtn" title="Tìm kiếm" aria-label="Tìm kiếm" type="button">
             <svg viewBox="0 0 24 24" width="14.5" height="14.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <circle cx="10.8" cy="10.8" r="6.8"/>
               <line x1="15.8" y1="15.8" x2="20.2" y2="20.2"/>
             </svg>
-            <span class="search-btn-label">Tìm trên YouTube</span>
+            <span class="search-btn-label">Tìm kiếm</span>
           </button>
         </header>
 
@@ -86,6 +86,8 @@
             </svg>
           </button>
         </div>
+        <!-- Lịch sử tìm kiếm & đề xuất trực tiếp giống YouTube gốc -->
+        <div class="search-dropdown glass-regular hidden" id="searchDropdown" role="listbox" aria-label="Gợi ý tìm kiếm"></div>
       </div>
 
       <!-- ========== FLOATING LIQUID GLASS DOCK (3 TAB: SF SYMBOLS OUTLINE ↔ FILL) ========== -->
@@ -148,6 +150,12 @@
 
         <div class="watch-player-wrap">
           <div class="watch-player" id="watchPlayer">
+            <div class="player-poster-overlay hidden" id="playerPosterOverlay" aria-hidden="true">
+              <img class="player-poster-img" id="playerPosterImg" alt="" referrerpolicy="no-referrer" />
+              <div class="player-poster-scrim">
+                <div class="spinner"></div>
+              </div>
+            </div>
             <div class="embed-container hidden" id="embedContainer"></div>
 
             <!-- Controls sạch không viền trên media -->
@@ -245,7 +253,7 @@
       </section>
 
       <!-- Video thu nhỏ ở góc màn hình (Miniplayer) -->
-      <div class="mini-player glass-regular hidden" id="miniPlayer" role="region" aria-label="Trình phát thu nhỏ">
+      <div class="mini-player hidden" id="miniPlayer" role="region" aria-label="Trình phát thu nhỏ">
         <div class="mini-thumb" id="miniThumb"></div>
         <button class="mini-play-btn" id="miniPlayPauseBtn" title="Phát/Tạm dừng" aria-label="Phát/Tạm dừng" type="button">
           <svg viewBox="0 0 28 28" width="24" height="24" fill="currentColor">
@@ -265,6 +273,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=31"></script>
+  <script src="app.js?v=41"></script>
 </body>
 </html>

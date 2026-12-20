@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -27,13 +28,15 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var currentBundle: YouTubeRepository.StreamBundle? = null
     private var triedFallback = false
+    private lateinit var dataSourceFactory: OkHttpDataSource.Factory
 
     var onStreamFallback: ((String) -> Unit)? = null
     var onPlaybackError: ((String) -> Unit)? = null
+    var onFirstFrameRendered: (() -> Unit)? = null
 
     override fun onCreate() {
         super.onCreate()
-        val dataSourceFactory = OkHttpDataSource.Factory(DownloaderImpl.getInstance().client)
+        dataSourceFactory = OkHttpDataSource.Factory(DownloaderImpl.getInstance().client)
             .setUserAgent(DownloaderImpl.USER_AGENT)
 
         val audioAttrs = AudioAttributes.Builder()
@@ -41,7 +44,19 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
+        // Giảm thời gian chờ đệm khởi phát từ 2500ms -> 600ms (và 5000ms -> 1500ms sau khi khựng)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 50_000,
+                /* bufferForPlaybackMs = */ 600,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_500
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
         val exo = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -49,8 +64,13 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         exo.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                onFirstFrameRendered?.invoke()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 val bundle = currentBundle
+                YouTubeRepository.invalidateCache(bundle?.cacheKey)
                 val fallback = bundle?.fallbackUrl
                 if (!triedFallback && bundle != null && !fallback.isNullOrBlank() && fallback != bundle.videoUrl) {
                     triedFallback = true
@@ -74,8 +94,6 @@ class PlaybackService : MediaSessionService() {
 
     private fun playDirectUrl(url: String, title: String, uploader: String, seekMs: Long = 0L) {
         val exo = player ?: return
-        val dataSourceFactory = OkHttpDataSource.Factory(DownloaderImpl.getInstance().client)
-            .setUserAgent(DownloaderImpl.USER_AGENT)
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(uploader)
@@ -95,9 +113,6 @@ class PlaybackService : MediaSessionService() {
         val exo = player ?: return
         currentBundle = bundle
         triedFallback = backgroundOnly
-
-        val dataSourceFactory = OkHttpDataSource.Factory(DownloaderImpl.getInstance().client)
-            .setUserAgent(DownloaderImpl.USER_AGENT)
 
         val metadata = MediaMetadata.Builder()
             .setTitle(bundle.title)
