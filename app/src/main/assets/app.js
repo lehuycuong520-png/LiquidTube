@@ -60,6 +60,7 @@ function syncNativePlayerRect() {
   const r = el.getBoundingClientRect();
   window.AndroidApp.setPlayerRect(r.left, r.top, r.width, r.height, true, false);
 }
+window.syncNativePlayerRect = syncNativePlayerRect;
 
 window.addEventListener("resize", () => {
   if (IS_ANDROID && currentWatchMode !== "none") {
@@ -329,6 +330,7 @@ const clearSearchBtn = document.getElementById("clearSearchBtn");
 const dockLens = document.getElementById("dockLens");
 const watchSheet = document.getElementById("watchSheet");
 const watchBody = document.getElementById("watchBody");
+const watchBodyInner = document.getElementById("watchBodyInner");
 const ambientGlow = document.getElementById("ambientGlow");
 const embedContainer = document.getElementById("embedContainer");
 const playerCenterGroup = document.getElementById("playerCenterGroup");
@@ -643,10 +645,31 @@ function render() {
   else if (state.tab === "library") renderLibraryTab();
 }
 
-function openWatch(videoId, externalYtId = null) {
+let watchTransitionTimer = null;
+let miniCloseTimer = null;
+
+function clearWatchTransitionClasses() {
+  clearTimeout(watchTransitionTimer);
+  watchSheet.classList.remove("is-minimizing", "is-closing", "is-dragging", "is-snap-back", "from-mini");
+  watchSheet.style.transform = "";
+  watchSheet.style.borderRadius = "";
+  watchSheet.style.opacity = "";
+}
+
+function playTabReveal() {
+  tabContent.classList.remove("tab-fade-in");
+  void tabContent.offsetWidth;
+  tabContent.classList.add("tab-fade-in");
+}
+
+function openWatch(videoId, externalYtId = null, fromMini = false) {
   const playerEl = document.getElementById("watchPlayer");
   const timeEl = document.getElementById("playerTime");
   const scrubberEl = document.getElementById("scrubberFill");
+
+  clearWatchTransitionClasses();
+  clearTimeout(miniCloseTimer);
+  miniPlayer.classList.remove("is-hiding");
 
   // Nếu dán link YouTube thật -> tạo/tìm bản ghi customVideos để lưu lịch sử, Like, Save
   let v = null;
@@ -662,6 +685,10 @@ function openWatch(videoId, externalYtId = null) {
   miniPlayer.classList.add("hidden");
   state.historyIds = [v.id, ...state.historyIds.filter((id) => id !== v.id)].slice(0, 30);
   persistState();
+
+  if (fromMini) {
+    watchSheet.classList.add("from-mini");
+  }
 
   // Nếu chạy trong App Android -> phát thật bằng Media3 ExoPlayer + NewPipeExtractor (1080p, không quảng cáo, phát nền)
   if (IS_ANDROID && (v.ytId || v.url)) {
@@ -836,14 +863,15 @@ function updateWatchButtons() {
     : `${BOOKMARK_OUTLINE_SVG}<span>Lưu</span>`;
 }
 
-function closeWatch() {
+function closeWatch(instant = false) {
   const playerEl = document.getElementById("watchPlayer");
-  playerEl.classList.remove("is-css-fullscreen");
+  playerEl.classList.remove("is-css-fullscreen", "fs-exiting");
   document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
-  watchSheet.classList.add("hidden");
+  clearWatchTransitionClasses();
+  clearTimeout(miniCloseTimer);
+
   embedContainer.innerHTML = "";
   embedContainer.classList.add("hidden");
-  miniPlayer.classList.add("hidden");
   currentWatchMode = "none";
   if (IS_ANDROID) {
     if (nativeFullscreen) {
@@ -854,19 +882,31 @@ function closeWatch() {
     syncNativePlayerRect();
   }
   state.activeVideo = null;
+
+  if (!instant && !miniPlayer.classList.contains("hidden")) {
+    miniPlayer.classList.add("is-hiding");
+    miniCloseTimer = setTimeout(() => {
+      miniPlayer.classList.add("hidden");
+      miniPlayer.classList.remove("is-hiding");
+    }, 220);
+  } else {
+    miniPlayer.classList.add("hidden");
+    miniPlayer.classList.remove("is-hiding");
+  }
+
+  watchSheet.classList.add("hidden");
   render();
 }
 
 function minimizeWatch() {
   const v = state.activeVideo;
   if (!v) {
-    closeWatch();
+    closeWatch(true);
     return;
   }
   const playerEl = document.getElementById("watchPlayer");
-  playerEl.classList.remove("is-css-fullscreen");
+  playerEl.classList.remove("is-css-fullscreen", "fs-exiting");
   document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
-  watchSheet.classList.add("hidden");
   embedContainer.innerHTML = "";
   embedContainer.classList.add("hidden");
 
@@ -875,7 +915,13 @@ function minimizeWatch() {
     window.AndroidApp.setOrientationLandscape(false);
   }
 
-  // Hiển thị video thu nhỏ ở góc phải dưới màn hình (dùng thumbnail ảnh để không bị che)
+  // Ẩn PlayerView native mượt trước khi co Watch Sheet về góc màn hình
+  currentWatchMode = IS_ANDROID ? "mini" : "none";
+  if (IS_ANDROID) {
+    syncNativePlayerRect();
+  }
+
+  // Chuẩn bị thumbnail sạch cho Miniplayer
   const thumbSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${escapeHtml(v.ytId)}/hqdefault.jpg` : "");
   if (thumbSrc) {
     miniThumb.style.background = v.gradient;
@@ -885,9 +931,18 @@ function minimizeWatch() {
     miniThumb.innerHTML = "";
   }
   miniPlayPauseBtn.innerHTML = state.isPlaying ? MINI_PAUSE_SVG : MINI_PLAY_SVG;
-  miniPlayer.classList.remove("hidden");
-  currentWatchMode = IS_ANDROID ? "mini" : "none";
-  setTimeout(syncNativePlayerRect, 40);
+
+  // Hiệu ứng co Watch Sheet mềm mại về góc phải dưới đồng bộ với Miniplayer bật ra
+  clearWatchTransitionClasses();
+  watchSheet.classList.add("is-minimizing");
+  clearTimeout(miniCloseTimer);
+  miniPlayer.classList.remove("is-hiding", "hidden");
+
+  watchTransitionTimer = setTimeout(() => {
+    watchSheet.classList.add("hidden");
+    clearWatchTransitionClasses();
+  }, 290);
+
   render();
 }
 
@@ -967,13 +1022,15 @@ function setSearchOpen(open) {
 // Navigation listeners
 document.querySelectorAll(".bnav-item[data-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    const changed = state.tab !== btn.dataset.tab;
     setActiveNavTab(btn.dataset.tab);
     state.tab = btn.dataset.tab;
     setSearchOpen(false);
     screenContent.scrollTop = 0;
     lastScrollTop = 0;
     setChromeHidden(false);
-    closeWatch();
+    closeWatch(true);
+    if (changed) playTabReveal();
   });
 });
 
@@ -1119,17 +1176,21 @@ document.getElementById("closeWatchBtn").addEventListener("click", (e) => {
   minimizeWatch();
 });
 
-// Miniplayer controls (bấm vào khung thu nhỏ để mở lại video, bấm ⏸/▶ hoặc ✕)
+// Miniplayer controls (bấm vào khung thu nhỏ để bung mượt lại video, bấm ⏸/▶ hoặc ✕)
 miniPlayer.addEventListener("click", () => {
   if (state.activeVideo) {
     if (IS_ANDROID) {
+      clearWatchTransitionClasses();
       miniPlayer.classList.add("hidden");
+      watchSheet.classList.add("from-mini");
       watchSheet.classList.remove("hidden");
       currentWatchMode = "open";
-      setTimeout(syncNativePlayerRect, 40);
+      setTimeout(() => {
+        syncNativePlayerRect();
+      }, 240);
       return;
     }
-    openWatch(state.activeVideo.id);
+    openWatch(state.activeVideo.id, null, true);
   }
 });
 
@@ -1292,14 +1353,186 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
     currentWatchMode = nativeFullscreen ? "full" : "open";
     fsBtn.innerHTML = nativeFullscreen ? COLLAPSE_SVG : EXPAND_SVG;
     window.AndroidApp.setOrientationLandscape(nativeFullscreen);
-    setTimeout(syncNativePlayerRect, 80);
+    setTimeout(syncNativePlayerRect, 120);
     return;
   }
   const target = document.getElementById("watchPlayer");
   const isNowFull = target.classList.toggle("is-css-fullscreen");
+  if (!isNowFull) {
+    target.classList.add("fs-exiting");
+    setTimeout(() => target.classList.remove("fs-exiting"), 360);
+  } else {
+    target.classList.remove("fs-exiting");
+  }
   fsBtn.innerHTML = isNowFull ? COLLAPSE_SVG : EXPAND_SVG;
   showToast(isNowFull ? "Đã xoay ngang toàn màn hình" : "Đã thoát toàn màn hình");
 });
+
+// ==========================================================================
+// Hiệu ứng đàn hồi cuộn kịch biên kiểu iOS (Rubber-band Overscroll Bounce)
+// ==========================================================================
+function attachElasticOverscroll(scrollEl, contentEl) {
+  if (!scrollEl || !contentEl) return;
+
+  const MAX_PULL = 96;
+  let startY = 0;
+  let pulling = false;
+  let pullOffset = 0;
+  let wheelOffset = 0;
+  let wheelResetTimer = null;
+
+  function rubberBand(dist, max) {
+    const abs = Math.abs(dist);
+    const damped = (1 - 1 / (1 + (abs * 0.55) / max)) * max;
+    return dist >= 0 ? damped : -damped;
+  }
+
+  function applyOffset(px, animate) {
+    contentEl.style.transition = animate
+      ? "transform 0.52s cubic-bezier(0.18, 0.89, 0.24, 1.06)"
+      : "none";
+    contentEl.style.transform = px === 0 ? "" : `translate3d(0, ${px.toFixed(1)}px, 0)`;
+  }
+
+  // Hỗ trợ cảm ứng trên điện thoại Android & màn hình cảm ứng
+  scrollEl.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length !== 1) return;
+      startY = e.touches[0].clientY;
+      pulling = false;
+      pullOffset = 0;
+      contentEl.style.transition = "none";
+    },
+    { passive: true }
+  );
+
+  scrollEl.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - startY;
+      const atTop = scrollEl.scrollTop <= 0;
+      const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 1;
+
+      if ((atTop && dy > 0) || (atBottom && dy < 0)) {
+        pulling = true;
+        pullOffset = rubberBand(dy, MAX_PULL);
+        applyOffset(pullOffset, false);
+        if (e.cancelable) e.preventDefault();
+      } else if (pulling) {
+        pulling = false;
+        pullOffset = 0;
+        applyOffset(0, false);
+      }
+    },
+    { passive: false }
+  );
+
+  function releasePull() {
+    if (!pulling && pullOffset === 0) return;
+    pulling = false;
+    pullOffset = 0;
+    applyOffset(0, true);
+  }
+
+  scrollEl.addEventListener("touchend", releasePull, { passive: true });
+  scrollEl.addEventListener("touchcancel", releasePull, { passive: true });
+
+  // Hỗ trợ con lăn chuột / trackpad trên web preview khi lướt kịch trên hoặc kịch dưới
+  scrollEl.addEventListener(
+    "wheel",
+    (e) => {
+      const atTop = scrollEl.scrollTop <= 0;
+      const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 1;
+      if ((atTop && e.deltaY < 0) || (atBottom && e.deltaY > 0)) {
+        wheelOffset = Math.max(-52, Math.min(52, wheelOffset - e.deltaY * 0.24));
+        applyOffset(rubberBand(wheelOffset * 1.4, 54), false);
+        clearTimeout(wheelResetTimer);
+        wheelResetTimer = setTimeout(() => {
+          wheelOffset = 0;
+          applyOffset(0, true);
+        }, 95);
+      } else if (wheelOffset !== 0) {
+        wheelOffset = 0;
+        clearTimeout(wheelResetTimer);
+        applyOffset(0, true);
+      }
+    },
+    { passive: true }
+  );
+}
+
+// Vuốt xuống trực tiếp trên khung video để thu nhỏ mượt về Miniplayer kiểu iOS
+(function attachSwipeToMinimize() {
+  const playerEl = document.getElementById("watchPlayer");
+  if (!playerEl) return;
+  let startY = 0;
+  let startX = 0;
+  let dragging = false;
+  let dragDy = 0;
+
+  playerEl.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length !== 1) return;
+      if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) return;
+      if (e.target.closest("#playerScrubber")) return;
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      dragging = false;
+      dragDy = 0;
+    },
+    { passive: true }
+  );
+
+  playerEl.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches.length !== 1) return;
+      if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) return;
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (!dragging && dy > 14 && dy > dx * 1.3) {
+        dragging = true;
+        watchSheet.classList.add("is-dragging");
+      }
+      if (dragging && dy > 0) {
+        dragDy = dy;
+        const progress = Math.min(1, dy / 260);
+        const scale = 1 - progress * 0.22;
+        const radius = progress * 24;
+        watchSheet.style.transform = `translate3d(0, ${dy * 0.72}px, 0) scale(${scale.toFixed(3)})`;
+        watchSheet.style.borderRadius = `${radius.toFixed(1)}px`;
+        watchSheet.style.opacity = `${(1 - progress * 0.22).toFixed(3)}`;
+        if (e.cancelable) e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  function finishDrag() {
+    if (!dragging) return;
+    dragging = false;
+    if (dragDy > 82) {
+      minimizeWatch();
+    } else {
+      watchSheet.classList.remove("is-dragging");
+      watchSheet.classList.add("is-snap-back");
+      watchSheet.style.transform = "";
+      watchSheet.style.borderRadius = "";
+      watchSheet.style.opacity = "";
+      setTimeout(() => watchSheet.classList.remove("is-snap-back"), 440);
+    }
+    dragDy = 0;
+  }
+
+  playerEl.addEventListener("touchend", finishDrag, { passive: true });
+  playerEl.addEventListener("touchcancel", finishDrag, { passive: true });
+})();
+
+attachElasticOverscroll(screenContent, tabContent);
+attachElasticOverscroll(watchBody, watchBodyInner);
 
 // Fallback nếu ảnh thumbnail YouTube bị lỗi hoặc mất mạng
 document.getElementById("phoneFrame").addEventListener(

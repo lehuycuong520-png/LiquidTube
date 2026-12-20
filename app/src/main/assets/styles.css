@@ -42,9 +42,11 @@
   --lens-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48),
     0 4px 12px rgba(0, 0, 0, 0.28);
 
-  /* Chuyển động lò xo (spring curve) */
-  --spring: cubic-bezier(0.32, 0.72, 0, 1);
-  --spring-bounce: cubic-bezier(0.28, 1.25, 0.42, 1);
+  /* Chuyển động lò xo (Apple iOS spring curves) */
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-fluid: cubic-bezier(0.28, 0.9, 0.2, 1);
+  --spring-bounce: cubic-bezier(0.24, 1.24, 0.38, 1);
+  --spring-elastic: cubic-bezier(0.18, 0.89, 0.24, 1.06);
 
   /* Bo góc đồng tâm (phone 32px - inset 12px = 20px) */
   --frame-radius: 32px;
@@ -346,9 +348,30 @@ body {
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior-y: none;
+  -webkit-overflow-scrolling: touch;
   padding-top: 88px;
   padding-bottom: 72px;
   scrollbar-width: none;
+}
+
+#tabContent {
+  will-change: transform;
+}
+
+#tabContent.tab-fade-in {
+  animation: tabReveal 0.26s var(--spring);
+}
+
+@keyframes tabReveal {
+  from {
+    opacity: 0.45;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 .screen-content.no-chips {
@@ -376,7 +399,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: transform 0.28s var(--spring), opacity 0.22s ease;
+  will-change: transform, opacity;
+  transition: transform 0.34s var(--spring-fluid), opacity 0.24s ease;
 }
 
 .floating-header {
@@ -914,7 +938,8 @@ body {
   grid-template-columns: repeat(3, 1fr);
   align-items: center;
   z-index: 22;
-  transition: transform 0.28s var(--spring), opacity 0.22s ease;
+  will-change: transform, opacity;
+  transition: transform 0.34s var(--spring-fluid), opacity 0.24s ease;
 }
 
 /* Ẩn mượt khối kính trên (logo + tìm kiếm + danh mục) & dock khi cuộn xuống */
@@ -1010,19 +1035,70 @@ body {
   background: var(--bg);
   display: flex;
   flex-direction: column;
-  animation: sheetIn 0.28s var(--spring);
+  animation: sheetIn 0.36s var(--spring-fluid);
   overflow: hidden;
   container-type: size;
+  transform-origin: center center;
+  will-change: transform, opacity, border-radius;
+}
+
+.watch-sheet.from-mini {
+  transform-origin: 85% 86%;
+  animation: sheetFromMini 0.38s var(--spring-fluid);
+}
+
+.watch-sheet.is-minimizing {
+  transform-origin: 85% 86%;
+  animation: none !important;
+  transform: translate3d(24%, 34%, 0) scale(0.36) !important;
+  opacity: 0 !important;
+  border-radius: 26px !important;
+  pointer-events: none;
+  transition: transform 0.32s var(--spring-fluid), opacity 0.22s ease, border-radius 0.32s var(--spring-fluid);
+}
+
+.watch-sheet.is-closing {
+  animation: none !important;
+  transform: translate3d(0, 14%, 0) scale(0.95) !important;
+  opacity: 0 !important;
+  pointer-events: none;
+  transition: transform 0.24s var(--spring), opacity 0.2s ease;
+}
+
+.watch-sheet.is-dragging {
+  animation: none !important;
+  transition: none !important;
+}
+
+.watch-sheet.is-snap-back {
+  animation: none !important;
+  transform: translate3d(0, 0, 0) scale(1) !important;
+  border-radius: 0 !important;
+  opacity: 1 !important;
+  transition: transform 0.42s var(--spring-elastic), border-radius 0.36s var(--spring), opacity 0.24s ease;
 }
 
 @keyframes sheetIn {
   from {
-    transform: translateY(42px);
+    transform: translate3d(0, 10%, 0) scale(0.97);
     opacity: 0;
   }
   to {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
     opacity: 1;
+  }
+}
+
+@keyframes sheetFromMini {
+  from {
+    transform: translate3d(22%, 30%, 0) scale(0.4);
+    opacity: 0.35;
+    border-radius: 24px;
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    border-radius: 0;
   }
 }
 
@@ -1068,9 +1144,11 @@ body {
   justify-content: space-between;
   padding: 10px;
   box-shadow: none;
+  will-change: transform;
+  transform-origin: center center;
 }
 
-/* Toàn màn hình xoay ngang 90° phủ kín 100% khung điện thoại 9:16 */
+/* Toàn màn hình xoay ngang 90° phủ kín 100% khung điện thoại 9:16 với chuyển cảnh xoay mượt */
 .watch-player.is-css-fullscreen {
   position: absolute;
   top: 50%;
@@ -1082,10 +1160,42 @@ body {
   aspect-ratio: auto;
   justify-content: flex-end;
   padding: 14px 18px;
+  animation: fsEnter 0.38s var(--spring-fluid);
+}
+
+.watch-player.fs-exiting {
+  animation: fsExit 0.34s var(--spring-fluid);
+}
+
+@keyframes fsEnter {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg) scale(0.62);
+    opacity: 0.85;
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(90deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes fsExit {
+  from {
+    transform: scale(1.14) rotate(14deg);
+    opacity: 0.85;
+  }
+  to {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
 }
 
 .watch-player.is-css-fullscreen .player-top-controls {
   display: none;
+}
+
+.watch-sheet:has(.is-css-fullscreen) .watch-body {
+  opacity: 0;
+  transition: opacity 0.2s ease;
 }
 
 .embed-container {
@@ -1241,8 +1351,15 @@ body {
   z-index: 2;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior-y: none;
+  -webkit-overflow-scrolling: touch;
   padding: 14px 0 24px;
   scrollbar-width: none;
+  transition: opacity 0.24s ease;
+}
+
+.watch-body-inner {
+  will-change: transform;
 }
 
 .watch-body::-webkit-scrollbar {
@@ -1397,8 +1514,28 @@ body {
   overflow: hidden;
   z-index: 35;
   cursor: pointer;
-  animation: popIn 0.22s var(--spring);
-  transition: transform 0.28s var(--spring), bottom 0.28s var(--spring);
+  will-change: transform, opacity, bottom;
+  transform-origin: center center;
+  animation: miniPopIn 0.36s var(--spring-bounce);
+  transition: transform 0.32s var(--spring-fluid), bottom 0.34s var(--spring-fluid), opacity 0.22s ease;
+}
+
+.mini-player.is-hiding {
+  animation: none !important;
+  transform: scale(0.76) translate3d(0, 14px, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes miniPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, -28px, 0) scale(1.24);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 .phone-frame.chrome-hidden .mini-player {

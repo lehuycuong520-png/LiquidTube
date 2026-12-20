@@ -14,7 +14,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.transition.ChangeBounds
+import android.transition.TransitionManager
 import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -33,6 +37,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -105,7 +110,14 @@ class MainActivity : AppCompatActivity() {
         // Transparent WebView lets native ExoPlayer TextureView shine cleanly underneath
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
         webView.addJavascriptInterface(AndroidBridge(), "AndroidApp")
+
+        webView.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
+                evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
+            }
+        }
 
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
@@ -318,26 +330,67 @@ class MainActivity : AppCompatActivity() {
         ) {
             runOnUiThread {
                 isPlayerVisible = visible
+                playerView.animate().cancel()
                 if (!visible || wCss <= 0f || hCss <= 0f) {
-                    playerView.visibility = View.GONE
+                    if (playerView.visibility == View.VISIBLE) {
+                        playerView.animate()
+                            .alpha(0f)
+                            .setDuration(140L)
+                            .withEndAction {
+                                if (!isPlayerVisible) {
+                                    playerView.visibility = View.GONE
+                                    playerView.alpha = 1f
+                                }
+                            }
+                            .start()
+                    } else {
+                        playerView.visibility = View.GONE
+                    }
                     return@runOnUiThread
                 }
                 attachPlayerIfReady()
                 val density = resources.displayMetrics.density
                 val params = playerView.layoutParams as FrameLayout.LayoutParams
-                if (isFullscreen) {
-                    params.width = FrameLayout.LayoutParams.MATCH_PARENT
-                    params.height = FrameLayout.LayoutParams.MATCH_PARENT
-                    params.leftMargin = 0
-                    params.topMargin = 0
-                } else {
-                    params.width = (wCss * density).toInt()
-                    params.height = (hCss * density).toInt()
-                    params.leftMargin = (xCss * density).toInt()
-                    params.topMargin = (yCss * density).toInt()
+                val targetW = if (isFullscreen) FrameLayout.LayoutParams.MATCH_PARENT else (wCss * density).toInt()
+                val targetH = if (isFullscreen) FrameLayout.LayoutParams.MATCH_PARENT else (hCss * density).toInt()
+                val targetLeft = if (isFullscreen) 0 else (xCss * density).toInt()
+                val targetTop = if (isFullscreen) 0 else (yCss * density).toInt()
+
+                val wasVisible = playerView.visibility == View.VISIBLE
+                val changed = params.width != targetW || params.height != targetH ||
+                    params.leftMargin != targetLeft || params.topMargin != targetTop
+
+                if (wasVisible && changed) {
+                    val parent = playerView.parent as? ViewGroup
+                    if (parent != null) {
+                        TransitionManager.beginDelayedTransition(
+                            parent,
+                            ChangeBounds().apply {
+                                duration = 260L
+                                interpolator = FastOutSlowInInterpolator()
+                            }
+                        )
+                    }
                 }
+
+                params.width = targetW
+                params.height = targetH
+                params.leftMargin = targetLeft
+                params.topMargin = targetTop
                 playerView.layoutParams = params
-                playerView.visibility = View.VISIBLE
+
+                if (!wasVisible) {
+                    playerView.alpha = 0f
+                    playerView.visibility = View.VISIBLE
+                    playerView.animate()
+                        .alpha(1f)
+                        .setDuration(220L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                } else {
+                    playerView.alpha = 1f
+                    playerView.visibility = View.VISIBLE
+                }
             }
         }
 
