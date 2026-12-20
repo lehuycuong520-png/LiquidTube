@@ -55,10 +55,11 @@ function syncNativePlayerRect() {
     window.AndroidApp.setPlayerRect(0, 0, window.innerWidth, window.innerHeight, true, true);
     return;
   }
-  const el = document.getElementById("watchPlayer");
-  if (!el) return;
-  const r = el.getBoundingClientRect();
-  window.AndroidApp.setPlayerRect(r.left, r.top, r.width, r.height, true, false);
+  // Không dùng getBoundingClientRect() vì khi watchSheet đang chạy hiệu ứng scale/translate sẽ trả về kích thước thu nhỏ/lệch nửa màn hình
+  const safeTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-top")) || 0;
+  const w = window.innerWidth;
+  const h = Math.round((w * 9) / 16);
+  window.AndroidApp.setPlayerRect(0, safeTop, w, h, true, false);
 }
 window.syncNativePlayerRect = syncNativePlayerRect;
 
@@ -591,7 +592,7 @@ function renderLibraryTab() {
     <div class="library-page">
       <div class="lib-settings-top">
         <button class="setting-row-compact" id="toggleThemeBtn" type="button">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             ${isDark
               ? `<path d="M20.4 14.1A8.5 8.5 0 0 1 9.9 3.6a8.6 8.6 0 1 0 10.5 10.5z"/><path d="M17.5 4.2v2.4M16.3 5.4h2.4M20 8.8v1.8M19.1 9.7h1.8"/>`
               : `<circle cx="12" cy="12" r="4"/><path d="M12 2.4v2M12 19.6v2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M2.4 12h2M19.6 12h2M5.2 18.8l1.4-1.4M17.4 6.6l1.4-1.4"/>`}
@@ -599,7 +600,7 @@ function renderLibraryTab() {
           <span>${isDark ? "Nền tối" : "Nền sáng"}</span>
         </button>
         <button class="setting-row-compact" id="clearHistoryBtn" type="button">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="3 6 5 6 21 6"/>
             <path d="M19 6l-1 14H6L5 6"/>
             <path d="M10 11v6M14 11v6"/>
@@ -670,6 +671,8 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
   clearWatchTransitionClasses();
   clearTimeout(miniCloseTimer);
   miniPlayer.classList.remove("is-hiding");
+  playerEl.classList.remove("is-css-fullscreen", "fs-exiting");
+  document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
 
   // Nếu dán link YouTube thật -> tạo/tìm bản ghi customVideos để lưu lịch sử, Like, Save
   let v = null;
@@ -725,7 +728,8 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
     watchSheet.classList.remove("hidden");
     currentWatchMode = "open";
     nativeFullscreen = false;
-    setTimeout(syncNativePlayerRect, 40);
+    syncNativePlayerRect();
+    setTimeout(syncNativePlayerRect, 60);
     resetControlsAutoHide();
 
     // Lưu vào customVideos để có thể mở lại từ Đã lưu / Đã xem
@@ -1182,12 +1186,10 @@ miniPlayer.addEventListener("click", () => {
     if (IS_ANDROID) {
       clearWatchTransitionClasses();
       miniPlayer.classList.add("hidden");
-      watchSheet.classList.add("from-mini");
       watchSheet.classList.remove("hidden");
       currentWatchMode = "open";
-      setTimeout(() => {
-        syncNativePlayerRect();
-      }, 240);
+      syncNativePlayerRect();
+      setTimeout(syncNativePlayerRect, 60);
       return;
     }
     openWatch(state.activeVideo.id, null, true);

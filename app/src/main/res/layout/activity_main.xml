@@ -10,7 +10,7 @@
     <androidx.media3.ui.PlayerView
         android:id="@+id/playerView"
         android:layout_width="match_parent"
-        android:layout_height="200dp"
+        android:layout_height="match_parent"
         android:background="#000000"
         android:visibility="gone"
         app:resize_mode="fit"

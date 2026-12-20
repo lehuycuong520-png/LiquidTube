@@ -9,15 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.transition.ChangeBounds
-import android.transition.TransitionManager
 import android.view.View
-import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -37,7 +35,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -60,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var lastBundle: YouTubeRepository.StreamBundle? = null
     private var isPlayerVisible = false
+    private var lastTopInsetPx = 0
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -135,9 +133,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
-            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val sysBars = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            if (sysBars.top > 0) {
+                lastTopInsetPx = sysBars.top
+            }
             val density = resources.displayMetrics.density
-            val topDp = (sysBars.top / density).toInt()
+            val topDp = (lastTopInsetPx / density).toInt()
             val bottomDp = (sysBars.bottom / density).toInt()
             evalJs(
                 "document.documentElement.setAttribute('data-platform','android');" +
@@ -211,6 +214,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         attachPlayerIfReady()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        webView.postDelayed({
+            evalJs("window.syncNativePlayerRect && window.syncNativePlayerRect();")
+        }, 60L)
     }
 
     override fun onDestroy() {
@@ -296,6 +306,8 @@ class MainActivity : AppCompatActivity() {
         fun stopPlayback() {
             runOnUiThread {
                 isPlayerVisible = false
+                playerView.animate().cancel()
+                playerView.alpha = 1f
                 playerView.visibility = View.GONE
                 PlaybackService.currentInstance?.player?.let {
                     it.stop()
@@ -349,42 +361,32 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 attachPlayerIfReady()
-                val density = resources.displayMetrics.density
                 val params = playerView.layoutParams as FrameLayout.LayoutParams
-                val targetW = if (isFullscreen) FrameLayout.LayoutParams.MATCH_PARENT else (wCss * density).toInt()
-                val targetH = if (isFullscreen) FrameLayout.LayoutParams.MATCH_PARENT else (hCss * density).toInt()
-                val targetLeft = if (isFullscreen) 0 else (xCss * density).toInt()
-                val targetTop = if (isFullscreen) 0 else (yCss * density).toInt()
+                val screenW = if (webView.width > 0) webView.width else resources.displayMetrics.widthPixels
+                val targetW = FrameLayout.LayoutParams.MATCH_PARENT
+                val targetH = if (isFullscreen) {
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                } else {
+                    (screenW * 9f / 16f).toInt().coerceAtLeast(1)
+                }
+                val targetLeft = 0
+                val targetTop = if (isFullscreen) 0 else lastTopInsetPx
 
                 val wasVisible = playerView.visibility == View.VISIBLE
-                val changed = params.width != targetW || params.height != targetH ||
-                    params.leftMargin != targetLeft || params.topMargin != targetTop
-
-                if (wasVisible && changed) {
-                    val parent = playerView.parent as? ViewGroup
-                    if (parent != null) {
-                        TransitionManager.beginDelayedTransition(
-                            parent,
-                            ChangeBounds().apply {
-                                duration = 260L
-                                interpolator = FastOutSlowInInterpolator()
-                            }
-                        )
-                    }
-                }
 
                 params.width = targetW
                 params.height = targetH
                 params.leftMargin = targetLeft
                 params.topMargin = targetTop
                 playerView.layoutParams = params
+                playerView.requestLayout()
 
                 if (!wasVisible) {
                     playerView.alpha = 0f
                     playerView.visibility = View.VISIBLE
                     playerView.animate()
                         .alpha(1f)
-                        .setDuration(220L)
+                        .setDuration(200L)
                         .setInterpolator(DecelerateInterpolator())
                         .start()
                 } else {
