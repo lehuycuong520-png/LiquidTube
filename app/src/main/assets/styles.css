@@ -651,6 +651,8 @@ body {
   cursor: pointer;
   margin-bottom: 20px;
   padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .yt-thumb-box {
@@ -677,6 +679,8 @@ body {
   height: 100%;
   object-fit: cover;
   display: block;
+  -webkit-user-drag: none;
+  pointer-events: none;
 }
 
 .yt-thumb-art {
