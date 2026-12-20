@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LiquidTube · Liquid Glass (9:16)</title>
-  <link rel="stylesheet" href="styles.css?v=33" />
+  <link rel="stylesheet" href="styles.css?v=34" />
 </head>
 <body>
   <!-- ========== KHUNG MÀN HÌNH ĐIỆN THOẠI TỈ LỆ 9:16 ========== -->
@@ -20,12 +20,18 @@
       <!-- ========== TẦNG ĐIỀU HƯỚNG TRÊN CÙNG: 1 NỀN KÍNH CHUNG (LOGO + TÌM KIẾM + DANH MỤC) ========== -->
       <div class="glass-regular top-glass-bar" id="topGlassBar">
         <header class="floating-header" id="ytHeader">
-          <!-- Logo -->
+          <!-- Logo Apple squircle -->
           <button class="header-pill yt-brand" id="brandHome" title="Về Trang chủ" type="button">
             <span class="yt-play-icon" aria-hidden="true">
-              <svg viewBox="0 0 28 20" width="26" height="18">
-                <rect width="28" height="20" rx="5" fill="#FF2D20" />
-                <polygon points="11,5.8 11,14.2 18.2,10" fill="#FFFFFF" />
+              <svg viewBox="0 0 28 28" width="24" height="24">
+                <defs>
+                  <linearGradient id="ltLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#FF3B30" />
+                    <stop offset="100%" stop-color="#FF2D55" />
+                  </linearGradient>
+                </defs>
+                <rect width="28" height="28" rx="7.5" fill="url(#ltLogoGrad)" />
+                <path d="M11 8.8a1.15 1.15 0 0 1 1.75-.98l7.6 5.2a1.15 1.15 0 0 1 0 1.96l-7.6 5.2A1.15 1.15 0 0 1 11 19.2V8.8z" fill="#FFFFFF" />
               </svg>
             </span>
             <span class="yt-brand-text">LiquidTube</span>
@@ -33,9 +39,9 @@
 
           <!-- Nút tìm kiếm dạng thanh ngang -->
           <button class="header-circle-btn" id="openSearchBtn" title="Tìm trên YouTube" aria-label="Tìm kiếm" type="button">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <circle cx="11" cy="11" r="6.8"/>
-              <line x1="19.5" y1="19.5" x2="16" y2="16"/>
+            <svg viewBox="0 0 24 24" width="14.5" height="14.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="10.8" cy="10.8" r="6.8"/>
+              <line x1="15.8" y1="15.8" x2="20.2" y2="20.2"/>
             </svg>
             <span class="search-btn-label">Tìm trên YouTube</span>
           </button>
@@ -56,7 +62,7 @@
       <div class="search-overlay hidden" id="searchOverlay">
         <div class="glass-regular search-pill">
           <button class="search-icon-btn" id="closeSearchBtn" aria-label="Quay lại" type="button">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M15 18l-6-6 6-6"/>
             </svg>
           </button>
@@ -66,85 +72,116 @@
             placeholder="Tìm trên YouTube"
             autocomplete="off"
           />
-          <button class="search-icon-btn hidden" id="clearSearchBtn" aria-label="Xóa" type="button">✕</button>
+          <button class="search-icon-btn hidden" id="clearSearchBtn" aria-label="Xóa" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" opacity="0.6">
+              <path d="M12 2.2a9.8 9.8 0 1 0 0 19.6 9.8 9.8 0 0 0 0-19.6zm3.7 12.1a.9.9 0 0 1-1.3 1.3L12 13.3l-2.4 2.3a.9.9 0 0 1-1.3-1.3l2.4-2.3-2.4-2.3a.9.9 0 1 1 1.3-1.3L12 10.7l2.4-2.3a.9.9 0 1 1 1.3 1.3L13.3 12l2.4 2.3z"/>
+            </svg>
+          </button>
         </div>
       </div>
 
-      <!-- ========== FLOATING LIQUID GLASS DOCK (3 TAB) ========== -->
+      <!-- ========== FLOATING LIQUID GLASS DOCK (3 TAB: SF SYMBOLS OUTLINE ↔ FILL) ========== -->
       <nav class="glass-regular bottom-dock" id="bottomNav" aria-label="Điều hướng chính">
         <!-- Giọt kính sáng trượt theo tab đang chọn -->
         <span class="dock-lens" id="dockLens" aria-hidden="true"></span>
 
         <button class="bnav-item active" data-tab="home" type="button">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-            <path d="M12 3.4 4.2 9.6V19.6a.9.9 0 0 0 .9.9h4.6v-5.7h4.6v5.7h4.6a.9.9 0 0 0 .9-.9V9.6L12 3.4z"/>
-          </svg>
+          <span class="bnav-icon-slot" aria-hidden="true">
+            <svg class="ico-outline" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.8 10.6 12 3.8l8.2 6.8"/>
+              <path d="M5.6 9.5V19a1.8 1.8 0 0 0 1.8 1.8h2.8v-5.2a1.2 1.2 0 0 1 1.2-1.2h1.2a1.2 1.2 0 0 1 1.2 1.2v5.2h2.8a1.8 1.8 0 0 0 1.8-1.8V9.5"/>
+            </svg>
+            <svg class="ico-fill" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+              <path d="M12.9 3.3a1.4 1.4 0 0 0-1.8 0L3.4 9.7a1.1 1.1 0 0 0-.4.9v.3a.8.8 0 0 0 1.3.6l.8-.7V19a2 2 0 0 0 2 2h2.6a.6.6 0 0 0 .6-.6v-4.8a1 1 0 0 1 1-1h1.4a1 1 0 0 1 1 1v4.8a.6.6 0 0 0 .6.6h2.6a2 2 0 0 0 2-2v-8.2l.8.7a.8.8 0 0 0 1.3-.6v-.3a1.1 1.1 0 0 0-.4-.9l-7.7-6.4z"/>
+            </svg>
+          </span>
           <span>Trang chủ</span>
         </button>
 
         <button class="bnav-item" data-tab="subscriptions" type="button">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
-            <rect x="3.5" y="8" width="17" height="11.5" rx="2.5"/>
-            <line x1="6.5" y1="5" x2="17.5" y2="5" stroke-linecap="round"/>
-            <polygon points="10.2,11.3 10.2,16.2 14.6,13.75" fill="currentColor" stroke="none"/>
-          </svg>
+          <span class="bnav-icon-slot" aria-hidden="true">
+            <svg class="ico-outline" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7.5 4h9M5.5 7.2h13"/>
+              <rect x="3.5" y="10.4" width="17" height="10.4" rx="2.6"/>
+              <path d="M10.4 13.5a.7.7 0 0 1 1-.6l3.4 2.1a.7.7 0 0 1 0 1.2l-3.4 2.1a.7.7 0 0 1-1-.6v-4.2z" fill="currentColor" stroke="none"/>
+            </svg>
+            <svg class="ico-fill" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+              <rect x="7" y="3.2" width="10" height="1.8" rx="0.9"/>
+              <rect x="5" y="6.4" width="14" height="1.8" rx="0.9"/>
+              <path fill-rule="evenodd" d="M6 9.8h12a3 3 0 0 1 3 3v5.4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-5.4a3 3 0 0 1 3-3zm4.4 3.4a.8.8 0 0 1 1.2-.7l3.7 2.3a.8.8 0 0 1 0 1.4l-3.7 2.3a.8.8 0 0 1-1.2-.7v-4.6z"/>
+            </svg>
+          </span>
           <span>Đăng ký</span>
         </button>
 
         <button class="bnav-item" data-tab="library" type="button">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
-            <path d="M4.5 6.5h11M4.5 12h11M4.5 17.5h7.5"/>
-            <polygon points="16.5,11 16.5,18.5 21.5,14.75" fill="currentColor" stroke="none"/>
-          </svg>
+          <span class="bnav-icon-slot" aria-hidden="true">
+            <svg class="ico-outline" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 4h10M5 7h14"/>
+              <path d="M12.2 20H6.2a2.6 2.6 0 0 1-2.6-2.6v-4.8A2.6 2.6 0 0 1 6.2 10h11.6a2.6 2.6 0 0 1 2.6 2.6v.4"/>
+              <circle cx="17.2" cy="17.2" r="4.2" fill="currentColor" stroke="none"/>
+              <path d="M16.1 15.6a.4.4 0 0 1 .6-.35l2.4 1.6a.4.4 0 0 1 0 .7l-2.4 1.6a.4.4 0 0 1-.6-.35v-3.2z" fill="var(--bg)" stroke="none"/>
+            </svg>
+            <svg class="ico-fill" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+              <rect x="6.5" y="3.2" width="11" height="1.8" rx="0.9"/>
+              <rect x="4.5" y="6.3" width="15" height="1.8" rx="0.9"/>
+              <path d="M6.2 9.6h11.6a2.8 2.8 0 0 1 2.8 2.8v.6a5.4 5.4 0 0 0-8.6 6.8c0 .3 0 .5.1.8H6.2a2.8 2.8 0 0 1-2.8-2.8v-5.4a2.8 2.8 0 0 1 2.8-2.8z"/>
+              <circle cx="17.2" cy="17.2" r="4.3"/>
+              <path d="M16.1 15.6a.4.4 0 0 1 .6-.35l2.4 1.6a.4.4 0 0 1 0 .7l-2.4 1.6a.4.4 0 0 1-.6-.35v-3.2z" fill="var(--bg)"/>
+            </svg>
+          </span>
           <span>Thư viện</span>
         </button>
       </nav>
 
-      <!-- ========== MÀN HÌNH XEM VIDEO (AMBIENT GLOW + CLEAR GLASS CONTROLS) ========== -->
+      <!-- ========== MÀN HÌNH XEM VIDEO (AMBIENT GLOW + SF SYMBOLS CONTROLS) ========== -->
       <section class="watch-sheet hidden" id="watchSheet" aria-modal="true">
-        <!-- Lớp Ambient Glow lấy màu từ video mẫu (hoặc glow trung tính cho iframe thật) -->
         <div class="ambient-glow" id="ambientGlow" aria-hidden="true"></div>
 
         <div class="watch-player-wrap">
           <div class="watch-player" id="watchPlayer">
-            <!-- Khung nhúng YouTube privacy-enhanced khi dán link thật -->
             <div class="embed-container hidden" id="embedContainer"></div>
 
             <!-- Controls sạch không viền trên media -->
             <div class="player-top-controls">
               <button class="player-icon-btn" id="closeWatchBtn" title="Thu nhỏ" aria-label="Thu nhỏ" type="button">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M6 9l6 6 6-6"/>
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6 9.5l6 6 6-6"/>
                 </svg>
               </button>
             </div>
 
             <div class="player-center-group" id="playerCenterGroup">
               <button class="player-seek-btn" id="rewindBtn" title="Tua lùi 10 giây" aria-label="Tua lùi 10 giây" type="button">
-                <svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12.5 6.2 8.8 3.5l3.7-2.7" transform="translate(0, 2.5)"/>
-                  <path d="M9.5 6.2A9.5 9.5 0 1 1 5.2 17.5"/>
-                  <text x="14" y="18.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.5" font-weight="700" font-family="inherit">10</text>
+                <svg viewBox="0 0 28 28" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M13 5.2 9.4 3l3.6-2.2" transform="translate(0, 2.2)"/>
+                  <path d="M10.2 5.7A9.4 9.4 0 1 1 5.1 16.5"/>
+                  <text x="14" y="18" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.4" font-weight="700" font-family="inherit">10</text>
                 </svg>
               </button>
               <button class="player-center-btn" id="playPauseBtn" aria-label="Phát/Tạm dừng" type="button">
                 <svg viewBox="0 0 28 28" width="32" height="32" fill="currentColor">
-                  <rect x="7" y="5" width="4.5" height="18" rx="1.5"/>
-                  <rect x="16.5" y="5" width="4.5" height="18" rx="1.5"/>
+                  <rect x="7" y="5" width="4.8" height="18" rx="1.8"/>
+                  <rect x="16.2" y="5" width="4.8" height="18" rx="1.8"/>
                 </svg>
               </button>
               <button class="player-seek-btn" id="forwardBtn" title="Tua tới 10 giây" aria-label="Tua tới 10 giây" type="button">
-                <svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M15.5 6.2 19.2 3.5l-3.7-2.7" transform="translate(0, 2.5)"/>
-                  <path d="M18.5 6.2A9.5 9.5 0 1 0 22.8 17.5"/>
-                  <text x="14" y="18.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.5" font-weight="700" font-family="inherit">10</text>
+                <svg viewBox="0 0 28 28" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15 5.2 18.6 3 15 0.8" transform="translate(0, 2.2)"/>
+                  <path d="M17.8 5.7A9.4 9.4 0 1 0 22.9 16.5"/>
+                  <text x="14" y="18" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.4" font-weight="700" font-family="inherit">10</text>
                 </svg>
               </button>
             </div>
 
             <div class="player-bottom-controls" id="playerBottomControls">
               <span class="player-time" id="playerTime">02:14 / 12:34</span>
-              <button class="player-icon-btn player-fullscreen-btn" id="fullscreenBtn" title="Toàn màn hình" aria-label="Toàn màn hình" type="button">⛶</button>
+              <button class="player-icon-btn player-fullscreen-btn" id="fullscreenBtn" title="Toàn màn hình" aria-label="Toàn màn hình" type="button">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14.5 4.5H19.5V9.5M19.2 4.8l-5.4 5.4"/>
+                  <path d="M9.5 19.5H4.5V14.5M4.8 19.2l5.4-5.4"/>
+                </svg>
+              </button>
             </div>
             <div class="player-scrubber" id="playerScrubber">
               <div class="player-scrubber-fill" id="scrubberFill"></div>
@@ -168,11 +205,27 @@
             <button class="yt-sub-btn" id="watchSubBtn" type="button">Đăng ký</button>
           </div>
 
-          <!-- Các nút hành động thuộc tầng nội dung (bề mặt phẳng tonal, không chồng kính) -->
+          <!-- 3 nút hành động 100% SVG SF Symbols -->
           <div class="watch-actions-scroll">
-            <button class="pill-btn" id="saveBtn" type="button">☆ Lưu</button>
-            <button class="pill-btn" id="bgPlayBtn" type="button">🎧 Phát nền</button>
-            <button class="pill-btn" id="shareBtn" type="button">↪ Chia sẻ</button>
+            <button class="pill-btn" id="saveBtn" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M6.5 4.8a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16l-5.5-3.6-5.5 3.6v-16z"/></svg>
+              <span>Lưu</span>
+            </button>
+            <button class="pill-btn" id="bgPlayBtn" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/>
+                <rect x="3.5" y="13.5" width="3.6" height="6.2" rx="1.6"/>
+                <rect x="16.9" y="13.5" width="3.6" height="6.2" rx="1.6"/>
+              </svg>
+              <span>Phát nền</span>
+            </button>
+            <button class="pill-btn" id="shareBtn" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3.8v10.4M8.2 7.6 12 3.8l3.8 3.8"/>
+                <path d="M8.5 10.5H7a2.2 2.2 0 0 0-2.2 2.2v5.3A2.2 2.2 0 0 0 7 20.2h10a2.2 2.2 0 0 0 2.2-2.2v-5.3a2.2 2.2 0 0 0-2.2-2.2h-1.5"/>
+              </svg>
+              <span>Chia sẻ</span>
+            </button>
           </div>
 
           <!-- Video tiếp theo -->
@@ -183,11 +236,18 @@
 
       <!-- Video thu nhỏ ở góc màn hình (Miniplayer) -->
       <div class="mini-player glass-regular hidden" id="miniPlayer" role="region" aria-label="Trình phát thu nhỏ">
-        <div class="mini-thumb" id="miniThumb">
-          <span class="mini-thumb-emoji" id="miniEmoji">▶</span>
-        </div>
-        <button class="mini-play-btn" id="miniPlayPauseBtn" title="Phát/Tạm dừng" aria-label="Phát/Tạm dừng" type="button">⏸</button>
-        <button class="mini-btn mini-close-btn" id="miniCloseBtn" title="Đóng video" aria-label="Đóng video" type="button">✕</button>
+        <div class="mini-thumb" id="miniThumb"></div>
+        <button class="mini-play-btn" id="miniPlayPauseBtn" title="Phát/Tạm dừng" aria-label="Phát/Tạm dừng" type="button">
+          <svg viewBox="0 0 28 28" width="24" height="24" fill="currentColor">
+            <rect x="7" y="5" width="4.8" height="18" rx="1.8"/>
+            <rect x="16.2" y="5" width="4.8" height="18" rx="1.8"/>
+          </svg>
+        </button>
+        <button class="mini-btn mini-close-btn" id="miniCloseBtn" title="Đóng video" aria-label="Đóng video" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>
+          </svg>
+        </button>
       </div>
 
       <!-- Toast nổi kiểu Liquid Glass -->
@@ -195,6 +255,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=25"></script>
+  <script src="app.js?v=26"></script>
 </body>
 </html>

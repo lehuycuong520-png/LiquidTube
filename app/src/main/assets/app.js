@@ -370,6 +370,11 @@ function extractYouTubeId(input) {
   return null;
 }
 
+const BOOKMARK_OUTLINE_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M6.5 4.8a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16l-5.5-3.6-5.5 3.6v-16z"/></svg>`;
+const BOOKMARK_FILL_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8.5 2.3h7a2.5 2.5 0 0 1 2.5 2.5v16a.8.8 0 0 1-1.24.67L12 18.2l-4.76 3.27A.8.8 0 0 1 6 20.8v-16a2.5 2.5 0 0 1 2.5-2.5z"/></svg>`;
+const EXPAND_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4.5H19.5V9.5M19.2 4.8l-5.4 5.4"/><path d="M9.5 19.5H4.5V14.5M4.8 19.2l5.4-5.4"/></svg>`;
+const COLLAPSE_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4.5V9.5H19M19.2 4.8l-5 5"/><path d="M10 19.5V14.5H5M4.8 19.2l5-5"/></svg>`;
+
 function renderVideoCard(v) {
   const isSaved = state.savedIds.has(v.id);
   const safeTitle = escapeHtml(v.title);
@@ -409,7 +414,7 @@ function renderVideoCard(v) {
           <div class="yt-video-sub">${safeChannel}${safeViews ? ` • ${safeViews}` : ""}${safeDate ? ` • ${safeDate}` : ""}</div>
         </div>
         <button class="yt-save-mini ${isSaved ? "saved" : ""}" data-save-card="${safeId}" title="${isSaved ? "Bỏ lưu" : "Lưu xem sau"}" aria-label="Lưu video" type="button">
-          ${isSaved ? "★" : "☆"}
+          ${isSaved ? BOOKMARK_FILL_SVG : BOOKMARK_OUTLINE_SVG}
         </button>
       </div>
     </article>
@@ -584,10 +589,10 @@ function renderLibraryTab() {
     <div class="library-page">
       <div class="lib-settings-top">
         <button class="setting-row-compact" id="toggleThemeBtn" type="button">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             ${isDark
-              ? `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`
-              : `<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>`}
+              ? `<path d="M20.4 14.1A8.5 8.5 0 0 1 9.9 3.6a8.6 8.6 0 1 0 10.5 10.5z"/><path d="M17.5 4.2v2.4M16.3 5.4h2.4M20 8.8v1.8M19.1 9.7h1.8"/>`
+              : `<circle cx="12" cy="12" r="4"/><path d="M12 2.4v2M12 19.6v2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M2.4 12h2M19.6 12h2M5.2 18.8l1.4-1.4M17.4 6.6l1.4-1.4"/>`}
           </svg>
           <span>${isDark ? "Nền tối" : "Nền sáng"}</span>
         </button>
@@ -826,12 +831,15 @@ function updateWatchButtons() {
   const saveBtn = document.getElementById("saveBtn");
   const isSaved = state.savedIds.has(v.id);
   saveBtn.classList.toggle("active", isSaved);
-  saveBtn.textContent = isSaved ? "★ Đã lưu" : "☆ Lưu";
+  saveBtn.innerHTML = isSaved
+    ? `${BOOKMARK_FILL_SVG}<span>Đã lưu</span>`
+    : `${BOOKMARK_OUTLINE_SVG}<span>Lưu</span>`;
 }
 
 function closeWatch() {
   const playerEl = document.getElementById("watchPlayer");
   playerEl.classList.remove("is-css-fullscreen");
+  document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
   watchSheet.classList.add("hidden");
   embedContainer.innerHTML = "";
   embedContainer.classList.add("hidden");
@@ -857,6 +865,7 @@ function minimizeWatch() {
   }
   const playerEl = document.getElementById("watchPlayer");
   playerEl.classList.remove("is-css-fullscreen");
+  document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
   watchSheet.classList.add("hidden");
   embedContainer.innerHTML = "";
   embedContainer.classList.add("hidden");
@@ -875,7 +884,7 @@ function minimizeWatch() {
     miniThumb.style.background = v.gradient;
     miniThumb.innerHTML = "";
   }
-  miniPlayPauseBtn.textContent = state.isPlaying ? "⏸" : "▶";
+  miniPlayPauseBtn.innerHTML = state.isPlaying ? MINI_PAUSE_SVG : MINI_PLAY_SVG;
   miniPlayer.classList.remove("hidden");
   currentWatchMode = IS_ANDROID ? "mini" : "none";
   setTimeout(syncNativePlayerRect, 40);
@@ -1076,7 +1085,7 @@ document.getElementById("phoneFrame").addEventListener("click", (e) => {
     // Đồng bộ biểu tượng trên tất cả thẻ trùng ID (bao gồm danh sách Tiếp theo trong Watch Sheet)
     document.querySelectorAll(`[data-save-card="${id}"]`).forEach((btn) => {
       btn.classList.toggle("saved", isNowSaved);
-      btn.textContent = isNowSaved ? "★" : "☆";
+      btn.innerHTML = isNowSaved ? BOOKMARK_FILL_SVG : BOOKMARK_OUTLINE_SVG;
       btn.title = isNowSaved ? "Bỏ lưu" : "Lưu xem sau";
     });
     render();
@@ -1155,12 +1164,14 @@ function formatDuration(sec) {
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
-const PAUSE_SVG = `<svg viewBox="0 0 28 28" width="32" height="32" fill="currentColor"><rect x="7" y="5" width="4.5" height="18" rx="1.5"/><rect x="16.5" y="5" width="4.5" height="18" rx="1.5"/></svg>`;
+const PAUSE_SVG = `<svg viewBox="0 0 28 28" width="32" height="32" fill="currentColor"><rect x="7" y="5" width="4.8" height="18" rx="1.8"/><rect x="16.2" y="5" width="4.8" height="18" rx="1.8"/></svg>`;
 const PLAY_SVG = `<svg viewBox="0 0 28 28" width="32" height="32" fill="currentColor"><path d="M8.5 5.4a1.4 1.4 0 0 1 2.1-1.2l12.8 8.6a1.4 1.4 0 0 1 0 2.4l-12.8 8.6a1.4 1.4 0 0 1-2.1-1.2V5.4z"/></svg>`;
+const MINI_PAUSE_SVG = `<svg viewBox="0 0 28 28" width="24" height="24" fill="currentColor"><rect x="7" y="5" width="4.8" height="18" rx="1.8"/><rect x="16.2" y="5" width="4.8" height="18" rx="1.8"/></svg>`;
+const MINI_PLAY_SVG = `<svg viewBox="0 0 28 28" width="24" height="24" fill="currentColor"><path d="M8.5 5.4a1.4 1.4 0 0 1 2.1-1.2l12.8 8.6a1.4 1.4 0 0 1 0 2.4l-12.8 8.6a1.4 1.4 0 0 1-2.1-1.2V5.4z"/></svg>`;
 
 function setPlayPauseIcon(playing) {
   playPauseBtn.innerHTML = playing ? PAUSE_SVG : PLAY_SVG;
-  miniPlayPauseBtn.textContent = playing ? "⏸" : "▶";
+  miniPlayPauseBtn.innerHTML = playing ? MINI_PAUSE_SVG : MINI_PLAY_SVG;
 }
 
 function updatePlayerTimeUI() {
@@ -1275,15 +1286,18 @@ document.getElementById("shareBtn").addEventListener("click", async () => {
 });
 
 document.getElementById("fullscreenBtn").addEventListener("click", () => {
+  const fsBtn = document.getElementById("fullscreenBtn");
   if (IS_ANDROID) {
     nativeFullscreen = !nativeFullscreen;
     currentWatchMode = nativeFullscreen ? "full" : "open";
+    fsBtn.innerHTML = nativeFullscreen ? COLLAPSE_SVG : EXPAND_SVG;
     window.AndroidApp.setOrientationLandscape(nativeFullscreen);
     setTimeout(syncNativePlayerRect, 80);
     return;
   }
   const target = document.getElementById("watchPlayer");
   const isNowFull = target.classList.toggle("is-css-fullscreen");
+  fsBtn.innerHTML = isNowFull ? COLLAPSE_SVG : EXPAND_SVG;
   showToast(isNowFull ? "Đã xoay ngang toàn màn hình" : "Đã thoát toàn màn hình");
 });
 
@@ -1314,12 +1328,14 @@ window.handleAndroidBack = function () {
     if (IS_ANDROID && nativeFullscreen) {
       nativeFullscreen = false;
       currentWatchMode = "open";
+      document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
       window.AndroidApp.setOrientationLandscape(false);
       setTimeout(syncNativePlayerRect, 80);
       return true;
     }
     if (playerEl.classList.contains("is-css-fullscreen")) {
       playerEl.classList.remove("is-css-fullscreen");
+      document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
       showToast("Đã thoát toàn màn hình");
       return true;
     }

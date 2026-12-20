@@ -738,8 +738,8 @@ body {
 }
 
 .yt-save-mini.saved {
-  color: var(--accent-blue);
-  background: rgba(74, 168, 255, 0.14);
+  color: #0a84ff;
+  background: rgba(10, 132, 255, 0.14);
 }
 
 /* ========== TAB ĐĂNG KÝ ========== */
@@ -976,6 +976,25 @@ body {
 
 .bnav-item:active {
   transform: scale(0.94);
+}
+
+.bnav-icon-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.bnav-item .ico-fill {
+  display: none;
+}
+
+.bnav-item.active .ico-outline {
+  display: none;
+}
+
+.bnav-item.active .ico-fill {
+  display: block;
 }
 
 .bnav-item.active {
@@ -1347,9 +1366,13 @@ body {
 }
 
 .pill-btn.active {
-  color: var(--accent-blue);
-  background: rgba(74, 168, 255, 0.14);
-  border-color: rgba(74, 168, 255, 0.3);
+  color: #0a84ff;
+  background: rgba(10, 132, 255, 0.14);
+  border-color: rgba(10, 132, 255, 0.32);
+}
+
+.pill-btn svg {
+  flex-shrink: 0;
 }
 
 .upnext-header {
