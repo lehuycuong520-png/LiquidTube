@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LiquidTube · Liquid Glass (9:16)</title>
-  <link rel="stylesheet" href="styles.css?v=35" />
+  <link rel="stylesheet" href="styles.css?v=36" />
 </head>
 <body>
   <!-- ========== KHUNG MÀN HÌNH ĐIỆN THOẠI TỈ LỆ 9:16 ========== -->
@@ -16,6 +16,14 @@
         <!-- Vùng nội dung động theo Tab -->
         <div id="tabContent"></div>
       </main>
+
+      <!-- Chỉ báo kéo xuống để tải lại (Pull-to-Refresh) -->
+      <div class="ptr-indicator glass-regular" id="ptrIndicator" aria-hidden="true">
+        <svg class="ptr-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 12a8 8 0 1 1-2.35-5.65"/>
+          <polyline points="20 4 20 9.5 14.5 9.5"/>
+        </svg>
+      </div>
 
       <!-- ========== TẦNG ĐIỀU HƯỚNG TRÊN CÙNG: 1 NỀN KÍNH CHUNG (LOGO + TÌM KIẾM + DANH MỤC) ========== -->
       <div class="glass-regular top-glass-bar" id="topGlassBar">
@@ -257,6 +265,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=27"></script>
+  <script src="app.js?v=28"></script>
 </body>
 </html>

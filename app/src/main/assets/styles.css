@@ -359,6 +359,52 @@ body {
   will-change: transform;
 }
 
+/* ========== KÉO XUỐNG ĐỂ TẢI LẠI (PULL-TO-REFRESH) ========== */
+.ptr-indicator {
+  position: fixed;
+  top: calc(92px + var(--safe-top));
+  left: 50%;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  z-index: 18;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-50%, -28px, 0) scale(0.72);
+  transition: transform 0.28s var(--spring-fluid), opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+
+.phone-frame .ptr-indicator {
+  position: absolute;
+}
+
+.phone-frame:has(.screen-content.no-chips) .ptr-indicator {
+  top: calc(58px + var(--safe-top));
+}
+
+.ptr-indicator.pulling {
+  transition: none;
+}
+
+.ptr-indicator.ready {
+  color: var(--yt-red);
+}
+
+.ptr-indicator.refreshing {
+  opacity: 1 !important;
+  color: var(--yt-red);
+  transform: translate3d(-50%, 10px, 0) scale(1) !important;
+}
+
+.ptr-indicator.refreshing .ptr-icon {
+  animation: spin 0.72s linear infinite;
+}
+
 #tabContent.tab-fade-in {
   animation: tabReveal 0.26s var(--spring);
 }
