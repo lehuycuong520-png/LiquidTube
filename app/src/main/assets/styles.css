@@ -245,10 +245,6 @@ body {
   height: calc(100% - 8px - var(--safe-bottom));
 }
 
-[data-platform="android"] .mini-player {
-  bottom: calc(58px + var(--safe-bottom));
-}
-
 [data-platform="android"] .watch-sheet {
   padding-top: var(--safe-top);
 }
@@ -1786,7 +1782,10 @@ body {
   position: absolute;
   left: 0;
   top: 0;
+  right: auto;
+  bottom: auto;
   width: 156px;
+  height: auto;
   border-radius: 14px;
   background: transparent;
   border: none;
