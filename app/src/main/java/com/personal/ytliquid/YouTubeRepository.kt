@@ -256,12 +256,24 @@ object YouTubeRepository {
 
         try {
             if (category == "all") {
-                val kiosk = yt.kioskList.defaultKioskExtractor
-                kiosk.fetchPage()
-                kiosk.initialPage.items
-                    .filterIsInstance<StreamInfoItem>()
-                    .take(25)
-                    .forEach { result.put(streamItemToJson(it, "all")) }
+                try {
+                    val kiosk = yt.kioskList.defaultKioskExtractor
+                    kiosk.fetchPage()
+                    kiosk.initialPage.items
+                        .filterIsInstance<StreamInfoItem>()
+                        .take(25)
+                        .forEach { result.put(streamItemToJson(it, "all")) }
+                } catch (_: Exception) {
+                    // YouTube có thể tắt/đổi trang Trending theo vùng -> fallback tìm video xu hướng
+                }
+                if (result.length() == 0) {
+                    val fallbackExtractor = yt.getSearchExtractor("xu hướng youtube việt nam mới nhất")
+                    fallbackExtractor.fetchPage()
+                    fallbackExtractor.initialPage.items
+                        .filterIsInstance<StreamInfoItem>()
+                        .take(25)
+                        .forEach { result.put(streamItemToJson(it, "all")) }
+                }
             } else {
                 val query = when (category) {
                     "music" -> "nhạc việt mới nhất"
@@ -348,9 +360,9 @@ object YouTubeRepository {
             val isLive = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
             val hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() }
 
-            // Chọn audio tốt nhất (ưu tiên m4a/mp4 tương thích rộng nhất, hoặc bitrate cao nhất)
+            // Chọn audio tốt nhất (chỉ lấy URL HTTP hợp lệ, ưu tiên m4a/mp4)
             val bestAudio: AudioStream? = info.audioStreams
-                .filter { it.content.isNotBlank() }
+                .filter { it.content.startsWith("http") }
                 .sortedWith(
                     compareByDescending<AudioStream> { it.format?.name?.contains("M4A", true) == true }
                         .thenByDescending { it.averageBitrate }
@@ -360,7 +372,7 @@ object YouTubeRepository {
             // Ưu tiên H.264 (avc) thật để giải mã phần cứng nhanh (tránh AV1/VP9 nằm trong container MP4)
             // Mặc định ưu tiên tối đa 720p cho tốc độ mở siêu nhanh; nếu không có thì fallback lên <= 1080p
             val videoOnlyCandidates = info.videoOnlyStreams
-                .filter { it.content.isNotBlank() && it.height in 1..1080 }
+                .filter { it.content.startsWith("http") && it.height in 1..1080 }
             val preferredPool = videoOnlyCandidates.filter { it.height <= MAX_PREFERRED_HEIGHT }
                 .ifEmpty { videoOnlyCandidates }
             val bestVideoOnly: VideoStream? = preferredPool
@@ -373,7 +385,7 @@ object YouTubeRepository {
 
             // Luồng ghép sẵn hình+tiếng làm fallback an toàn (360p/720p)
             val bestMuxed: VideoStream? = info.videoStreams
-                .filter { it.content.isNotBlank() }
+                .filter { it.content.startsWith("http") }
                 .maxByOrNull { it.height }
 
             val chosenVideoUrl: String?

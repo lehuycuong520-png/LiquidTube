@@ -11,8 +11,8 @@ android {
         applicationId = "com.liquidtube.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.6"
     }
 
     signingConfigs {
@@ -75,8 +75,8 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // NewPipeExtractor + OkHttp (GPL-3.0, ad-free YouTube extraction)
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:87dea8c68c654025d6eeb8dea80f1c211c2f5d32")
+    // NewPipeExtractor v0.27.2 + OkHttp (GPL-3.0, bản mới nhất sửa lỗi YouTube)
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Media3 ExoPlayer + MediaSessionService (native 1080p MergingMediaSource + background playback)
