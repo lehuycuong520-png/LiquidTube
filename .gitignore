@@ -1,0 +1,22 @@
+# Build & Gradle caches
+*.apk
+*.aab
+*.ap_
+*.dex
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+
+# Local machine paths & IDE
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Keystores & secrets (NEVER commit private keys)
+*.keystore
+*.jks
+*.p12

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LiquidTube · Liquid Glass (9:16)</title>
+  <link rel="stylesheet" href="styles.css?v=33" />
+</head>
+<body>
+  <!-- ========== KHUNG MÀN HÌNH ĐIỆN THOẠI TỈ LỆ 9:16 ========== -->
+  <div class="phone-stage">
+    <div class="phone-frame" id="phoneFrame">
+
+      <!-- Vùng nội dung cuộn TRÀN xuống dưới cả Header & Floating Dock -->
+      <main class="screen-content" id="screenContent">
+        <!-- Vùng nội dung động theo Tab -->
+        <div id="tabContent"></div>
+      </main>
+
+      <!-- ========== TẦNG ĐIỀU HƯỚNG TRÊN CÙNG: 1 NỀN KÍNH CHUNG (LOGO + TÌM KIẾM + DANH MỤC) ========== -->
+      <div class="glass-regular top-glass-bar" id="topGlassBar">
+        <header class="floating-header" id="ytHeader">
+          <!-- Logo -->
+          <button class="header-pill yt-brand" id="brandHome" title="Về Trang chủ" type="button">
+            <span class="yt-play-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 20" width="26" height="18">
+                <rect width="28" height="20" rx="5" fill="#FF2D20" />
+                <polygon points="11,5.8 11,14.2 18.2,10" fill="#FFFFFF" />
+              </svg>
+            </span>
+            <span class="yt-brand-text">LiquidTube</span>
+          </button>
+
+          <!-- Nút tìm kiếm dạng thanh ngang -->
+          <button class="header-circle-btn" id="openSearchBtn" title="Tìm trên YouTube" aria-label="Tìm kiếm" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="6.8"/>
+              <line x1="19.5" y1="19.5" x2="16" y2="16"/>
+            </svg>
+            <span class="search-btn-label">Tìm trên YouTube</span>
+          </button>
+        </header>
+
+        <!-- Thanh lọc danh mục nằm chung nền kính bên dưới logo -->
+        <div class="chips-bar" id="chipsBar">
+          <button class="chip active" data-category="all">Tất cả</button>
+          <button class="chip" data-category="music">Âm nhạc</button>
+          <button class="chip" data-category="tech">Công nghệ</button>
+          <button class="chip" data-category="gaming">Trò chơi</button>
+          <button class="chip" data-category="live">Trực tiếp</button>
+          <button class="chip" data-category="podcast">Podcast</button>
+        </div>
+      </div>
+
+      <!-- Thanh tìm kiếm kính nổi (mở ra từ nút tìm kiếm) -->
+      <div class="search-overlay hidden" id="searchOverlay">
+        <div class="glass-regular search-pill">
+          <button class="search-icon-btn" id="closeSearchBtn" aria-label="Quay lại" type="button">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 18l-6-6 6-6"/>
+            </svg>
+          </button>
+          <input
+            type="text"
+            id="searchInput"
+            placeholder="Tìm trên YouTube"
+            autocomplete="off"
+          />
+          <button class="search-icon-btn hidden" id="clearSearchBtn" aria-label="Xóa" type="button">✕</button>
+        </div>
+      </div>
+
+      <!-- ========== FLOATING LIQUID GLASS DOCK (3 TAB) ========== -->
+      <nav class="glass-regular bottom-dock" id="bottomNav" aria-label="Điều hướng chính">
+        <!-- Giọt kính sáng trượt theo tab đang chọn -->
+        <span class="dock-lens" id="dockLens" aria-hidden="true"></span>
+
+        <button class="bnav-item active" data-tab="home" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+            <path d="M12 3.4 4.2 9.6V19.6a.9.9 0 0 0 .9.9h4.6v-5.7h4.6v5.7h4.6a.9.9 0 0 0 .9-.9V9.6L12 3.4z"/>
+          </svg>
+          <span>Trang chủ</span>
+        </button>
+
+        <button class="bnav-item" data-tab="subscriptions" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+            <rect x="3.5" y="8" width="17" height="11.5" rx="2.5"/>
+            <line x1="6.5" y1="5" x2="17.5" y2="5" stroke-linecap="round"/>
+            <polygon points="10.2,11.3 10.2,16.2 14.6,13.75" fill="currentColor" stroke="none"/>
+          </svg>
+          <span>Đăng ký</span>
+        </button>
+
+        <button class="bnav-item" data-tab="library" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+            <path d="M4.5 6.5h11M4.5 12h11M4.5 17.5h7.5"/>
+            <polygon points="16.5,11 16.5,18.5 21.5,14.75" fill="currentColor" stroke="none"/>
+          </svg>
+          <span>Thư viện</span>
+        </button>
+      </nav>
+
+      <!-- ========== MÀN HÌNH XEM VIDEO (AMBIENT GLOW + CLEAR GLASS CONTROLS) ========== -->
+      <section class="watch-sheet hidden" id="watchSheet" aria-modal="true">
+        <!-- Lớp Ambient Glow lấy màu từ video mẫu (hoặc glow trung tính cho iframe thật) -->
+        <div class="ambient-glow" id="ambientGlow" aria-hidden="true"></div>
+
+        <div class="watch-player-wrap">
+          <div class="watch-player" id="watchPlayer">
+            <!-- Khung nhúng YouTube privacy-enhanced khi dán link thật -->
+            <div class="embed-container hidden" id="embedContainer"></div>
+
+            <!-- Controls sạch không viền trên media -->
+            <div class="player-top-controls">
+              <button class="player-icon-btn" id="closeWatchBtn" title="Thu nhỏ" aria-label="Thu nhỏ" type="button">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+            </div>
+
+            <div class="player-center-group" id="playerCenterGroup">
+              <button class="player-seek-btn" id="rewindBtn" title="Tua lùi 10 giây" aria-label="Tua lùi 10 giây" type="button">
+                <svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12.5 6.2 8.8 3.5l3.7-2.7" transform="translate(0, 2.5)"/>
+                  <path d="M9.5 6.2A9.5 9.5 0 1 1 5.2 17.5"/>
+                  <text x="14" y="18.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.5" font-weight="700" font-family="inherit">10</text>
+                </svg>
+              </button>
+              <button class="player-center-btn" id="playPauseBtn" aria-label="Phát/Tạm dừng" type="button">
+                <svg viewBox="0 0 28 28" width="32" height="32" fill="currentColor">
+                  <rect x="7" y="5" width="4.5" height="18" rx="1.5"/>
+                  <rect x="16.5" y="5" width="4.5" height="18" rx="1.5"/>
+                </svg>
+              </button>
+              <button class="player-seek-btn" id="forwardBtn" title="Tua tới 10 giây" aria-label="Tua tới 10 giây" type="button">
+                <svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15.5 6.2 19.2 3.5l-3.7-2.7" transform="translate(0, 2.5)"/>
+                  <path d="M18.5 6.2A9.5 9.5 0 1 0 22.8 17.5"/>
+                  <text x="14" y="18.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.5" font-weight="700" font-family="inherit">10</text>
+                </svg>
+              </button>
+            </div>
+
+            <div class="player-bottom-controls" id="playerBottomControls">
+              <span class="player-time" id="playerTime">02:14 / 12:34</span>
+              <button class="player-icon-btn player-fullscreen-btn" id="fullscreenBtn" title="Toàn màn hình" aria-label="Toàn màn hình" type="button">⛶</button>
+            </div>
+            <div class="player-scrubber" id="playerScrubber">
+              <div class="player-scrubber-fill" id="scrubberFill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="watch-body" id="watchBody">
+          <h1 class="watch-title" id="watchTitle"></h1>
+          <div class="watch-meta" id="watchMeta"></div>
+
+          <!-- Kênh + nút Theo dõi -->
+          <div class="watch-channel-row">
+            <div class="watch-channel-left">
+              <div class="avatar-lg" id="watchAvatar"></div>
+              <div class="watch-channel-info">
+                <div class="watch-channel-name" id="watchChannelName"></div>
+                <div class="watch-channel-subs" id="watchChannelSubs"></div>
+              </div>
+            </div>
+            <button class="yt-sub-btn" id="watchSubBtn" type="button">Đăng ký</button>
+          </div>
+
+          <!-- Các nút hành động thuộc tầng nội dung (bề mặt phẳng tonal, không chồng kính) -->
+          <div class="watch-actions-scroll">
+            <button class="pill-btn" id="saveBtn" type="button">☆ Lưu</button>
+            <button class="pill-btn" id="bgPlayBtn" type="button">🎧 Phát nền</button>
+            <button class="pill-btn" id="shareBtn" type="button">↪ Chia sẻ</button>
+          </div>
+
+          <!-- Video tiếp theo -->
+          <div class="upnext-header">Tiếp theo</div>
+          <div class="upnext-list" id="upnextList"></div>
+        </div>
+      </section>
+
+      <!-- Video thu nhỏ ở góc màn hình (Miniplayer) -->
+      <div class="mini-player glass-regular hidden" id="miniPlayer" role="region" aria-label="Trình phát thu nhỏ">
+        <div class="mini-thumb" id="miniThumb">
+          <span class="mini-thumb-emoji" id="miniEmoji">▶</span>
+        </div>
+        <button class="mini-play-btn" id="miniPlayPauseBtn" title="Phát/Tạm dừng" aria-label="Phát/Tạm dừng" type="button">⏸</button>
+        <button class="mini-btn mini-close-btn" id="miniCloseBtn" title="Đóng video" aria-label="Đóng video" type="button">✕</button>
+      </div>
+
+      <!-- Toast nổi kiểu Liquid Glass -->
+      <div class="glass-regular toast hidden" id="toast"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=25"></script>
+</body>
+</html>

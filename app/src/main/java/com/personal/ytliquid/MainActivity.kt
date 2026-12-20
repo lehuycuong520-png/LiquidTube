@@ -1,0 +1,368 @@
+package com.personal.ytliquid
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.media3.ui.PlayerView
+import androidx.webkit.WebViewAssetLoader
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var playerView: PlayerView
+    private lateinit var webView: WebView
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var lastBundle: YouTubeRepository.StreamBundle? = null
+    private var isPlayerVisible = false
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Permission handled gracefully */ }
+
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            val exo = PlaybackService.currentInstance?.player
+            if (exo != null && isPlayerVisible) {
+                val posSec = (exo.currentPosition / 1000L).coerceAtLeast(0L)
+                val durSec = if (exo.duration > 0) exo.duration / 1000L else (lastBundle?.durationSec ?: 0L)
+                val playing = exo.isPlaying
+                val buffering = exo.playbackState == Player.STATE_BUFFERING
+                evalJs("window.onNativeProgress && window.onNativeProgress($posSec, $durSec, $playing, $buffering);")
+            }
+            uiHandler.postDelayed(this, 500L)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        playerView = findViewById(R.id.playerView)
+        webView = findViewById(R.id.webView)
+
+        startAndBindPlaybackService()
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(false)
+        }
+
+        // Transparent WebView lets native ExoPlayer TextureView shine cleanly underneath
+        webView.setBackgroundColor(Color.TRANSPARENT)
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.addJavascriptInterface(AndroidBridge(), "AndroidApp")
+
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                return assetLoader.shouldInterceptRequest(request.url)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                ViewCompat.requestApplyInsets(webView)
+            }
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val density = resources.displayMetrics.density
+            val topDp = (sysBars.top / density).toInt()
+            val bottomDp = (sysBars.bottom / density).toInt()
+            evalJs(
+                "document.documentElement.setAttribute('data-platform','android');" +
+                    "document.documentElement.style.setProperty('--safe-top','${topDp}px');" +
+                    "document.documentElement.style.setProperty('--safe-bottom','${bottomDp}px');"
+            )
+            insets
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript(
+                    "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })()"
+                ) { result ->
+                    if (result != "true") {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
+        })
+
+        webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+        uiHandler.post(progressRunnable)
+    }
+
+    private fun startAndBindPlaybackService() {
+        val intent = Intent(this, PlaybackService::class.java)
+        startService(intent)
+
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(this, token).buildAsync()
+        controllerFuture?.addListener({
+            attachPlayerIfReady()
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun attachPlayerIfReady() {
+        val service = PlaybackService.currentInstance ?: return
+        val exo = service.player ?: return
+        if (playerView.player !== exo) {
+            playerView.player = exo
+        }
+        service.onStreamFallback = { msg ->
+            evalJs("window.onNativeStreamFallback && window.onNativeStreamFallback(${JSONObject.quote(msg)});")
+        }
+        service.onPlaybackError = { msg ->
+            evalJs("window.onNativePlaybackError && window.onNativePlaybackError(${JSONObject.quote(msg)});")
+        }
+    }
+
+    private fun evalJs(script: String) {
+        runOnUiThread {
+            webView.evaluateJavascript(script, null)
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        attachPlayerIfReady()
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    inner class AndroidBridge {
+
+        @JavascriptInterface
+        fun isAndroidApp(): Boolean = true
+
+        @JavascriptInterface
+        fun loadCategory(category: String, reqId: String) {
+            scope.launch {
+                val res = YouTubeRepository.loadCategory(category)
+                val safeJson = JSONObject.quote(res.toString())
+                evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+            }
+        }
+
+        @JavascriptInterface
+        fun searchVideos(query: String, reqId: String) {
+            scope.launch {
+                val res = YouTubeRepository.searchVideos(query)
+                val safeJson = JSONObject.quote(res.toString())
+                evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+            }
+        }
+
+        @JavascriptInterface
+        fun playVideo(urlOrId: String, reqId: String) {
+            scope.launch {
+                val result = YouTubeRepository.loadStreamDetail(urlOrId)
+                result.onSuccess { bundle ->
+                    lastBundle = bundle
+                    attachPlayerIfReady()
+                    PlaybackService.currentInstance?.playBundle(bundle, backgroundOnly = false)
+                    val safeJson = JSONObject.quote(bundle.json.toString())
+                    evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+                }.onFailure { err ->
+                    val errObj = JSONObject()
+                        .put("ok", false)
+                        .put("error", err.message ?: "Không tải được luồng phát video")
+                    val safeJson = JSONObject.quote(errObj.toString())
+                    evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun togglePlayPause() {
+            runOnUiThread {
+                val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
+                exo.playWhenReady = !exo.playWhenReady
+            }
+        }
+
+        @JavascriptInterface
+        fun seekBy(deltaSec: Int) {
+            runOnUiThread {
+                val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
+                val next = (exo.currentPosition + deltaSec * 1000L).coerceAtLeast(0L)
+                val bounded = if (exo.duration > 0) next.coerceAtMost(exo.duration) else next
+                exo.seekTo(bounded)
+            }
+        }
+
+        @JavascriptInterface
+        fun seekToRatio(ratio: Double) {
+            runOnUiThread {
+                val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
+                if (exo.duration > 0) {
+                    val target = (exo.duration * ratio.coerceIn(0.0, 1.0)).toLong()
+                    exo.seekTo(target)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopPlayback() {
+            runOnUiThread {
+                isPlayerVisible = false
+                playerView.visibility = View.GONE
+                PlaybackService.currentInstance?.player?.let {
+                    it.stop()
+                    it.clearMediaItems()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun enableBackgroundAudio() {
+            runOnUiThread {
+                requestNotificationPermissionIfNeeded()
+                val bundle = lastBundle ?: return@runOnUiThread
+                val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
+                val pos = exo.currentPosition
+                if (bundle.audioUrl != null && !bundle.isLive) {
+                    PlaybackService.currentInstance?.playBundle(bundle, backgroundOnly = true)
+                    exo.seekTo(pos)
+                }
+                moveTaskToBack(true)
+            }
+        }
+
+        @JavascriptInterface
+        fun setPlayerRect(
+            xCss: Float,
+            yCss: Float,
+            wCss: Float,
+            hCss: Float,
+            visible: Boolean,
+            isFullscreen: Boolean
+        ) {
+            runOnUiThread {
+                isPlayerVisible = visible
+                if (!visible || wCss <= 0f || hCss <= 0f) {
+                    playerView.visibility = View.GONE
+                    return@runOnUiThread
+                }
+                attachPlayerIfReady()
+                val density = resources.displayMetrics.density
+                val params = playerView.layoutParams as FrameLayout.LayoutParams
+                if (isFullscreen) {
+                    params.width = FrameLayout.LayoutParams.MATCH_PARENT
+                    params.height = FrameLayout.LayoutParams.MATCH_PARENT
+                    params.leftMargin = 0
+                    params.topMargin = 0
+                } else {
+                    params.width = (wCss * density).toInt()
+                    params.height = (hCss * density).toInt()
+                    params.leftMargin = (xCss * density).toInt()
+                    params.topMargin = (yCss * density).toInt()
+                }
+                playerView.layoutParams = params
+                playerView.visibility = View.VISIBLE
+            }
+        }
+
+        @JavascriptInterface
+        fun setOrientationLandscape(landscape: Boolean) {
+            runOnUiThread {
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                if (landscape) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    insetsController.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    insetsController.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    insetsController.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun copyText(text: String) {
+            runOnUiThread {
+                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cb.setPrimaryClip(ClipData.newPlainText("YouTube", text))
+            }
+        }
+    }
+}
