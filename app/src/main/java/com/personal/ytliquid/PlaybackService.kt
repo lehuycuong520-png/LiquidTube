@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -27,7 +28,8 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var currentBundle: YouTubeRepository.StreamBundle? = null
-    private var triedFallback = false
+    private var fallbackStage = 0 // 0=primary(HLS), 1=progressive 720p, 2=muxed/360p
+    private var startedWithHls = false
     private lateinit var dataSourceFactory: OkHttpDataSource.Factory
     private lateinit var chunkedDataSourceFactory: ChunkedYoutubeDataSource.Factory
 
@@ -46,18 +48,24 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        // Giảm thời gian chờ đệm khởi phát từ 2500ms -> 600ms (và 5000ms -> 1500ms sau khi khựng)
+        // Cân bằng mở nhanh & ổn định: đệm 1s mới phát, 2.5s sau khi khựng (tránh giật ngắt quãng)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
+                /* minBufferMs = */ 20_000,
                 /* maxBufferMs = */ 50_000,
-                /* bufferForPlaybackMs = */ 600,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        // Giới hạn tối đa 1080p để HLS adaptive không kéo 2K/4K gây nặng máy & tốn băng thông
+        val trackSelector = DefaultTrackSelector(this).apply {
+            setParameters(buildUponParameters().setMaxVideoSize(1920, 1080))
+        }
+
         val exo = ExoPlayer.Builder(this)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
@@ -73,21 +81,36 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 val bundle = currentBundle
                 YouTubeRepository.invalidateCache(bundle?.cacheKey)
-                val fallbackMuxed = bundle?.fallbackUrl
-                val fallbackVideoOnly = bundle?.fallbackVideoOnlyUrl
-                val audioUrl = bundle?.audioUrl
-                if (!triedFallback && bundle != null) {
+                if (bundle != null) {
                     val pos = exo.currentPosition.coerceAtLeast(0L)
-                    if (!fallbackMuxed.isNullOrBlank() && fallbackMuxed != bundle.videoUrl) {
-                        triedFallback = true
-                        playDirectUrl(fallbackMuxed, bundle.title, bundle.uploader, pos)
-                        onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 360p/720p")
-                        return
-                    } else if (!fallbackVideoOnly.isNullOrBlank() && !audioUrl.isNullOrBlank() && fallbackVideoOnly != bundle.videoUrl) {
-                        triedFallback = true
-                        playMergedUrls(fallbackVideoOnly, audioUrl, bundle.title, bundle.uploader, pos)
-                        onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 360p")
-                        return
+                    // Lớp 1: Nếu đang phát HLS mà lỗi -> chuyển sang 720p Progressive (giữ đúng vị trí)
+                    if (fallbackStage == 0 && startedWithHls) {
+                        fallbackStage = 1
+                        if (!bundle.videoUrl.isNullOrBlank() && !bundle.audioUrl.isNullOrBlank()) {
+                            playMergedUrls(bundle.videoUrl, bundle.audioUrl, bundle.title, bundle.uploader, pos)
+                            onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 720p")
+                            return
+                        } else if (!bundle.videoUrl.isNullOrBlank()) {
+                            playDirectUrl(bundle.videoUrl, bundle.title, bundle.uploader, pos)
+                            onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng")
+                            return
+                        }
+                    }
+                    // Lớp 2: Thử luồng muxed hoặc 360p H.264 riêng
+                    if (fallbackStage < 2) {
+                        fallbackStage = 2
+                        val fallbackMuxed = bundle.fallbackUrl
+                        val fallbackVideoOnly = bundle.fallbackVideoOnlyUrl
+                        val audioUrl = bundle.audioUrl
+                        if (!fallbackMuxed.isNullOrBlank() && fallbackMuxed != bundle.videoUrl) {
+                            playDirectUrl(fallbackMuxed, bundle.title, bundle.uploader, pos)
+                            onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 360p/720p")
+                            return
+                        } else if (!fallbackVideoOnly.isNullOrBlank() && !audioUrl.isNullOrBlank() && fallbackVideoOnly != bundle.videoUrl) {
+                            playMergedUrls(fallbackVideoOnly, audioUrl, bundle.title, bundle.uploader, pos)
+                            onStreamFallback?.invoke("Đã chuyển sang luồng dự phòng 360p")
+                            return
+                        }
                     }
                 }
                 onPlaybackError?.invoke(error.localizedMessage ?: "Không phát được luồng video")
@@ -139,17 +162,19 @@ class PlaybackService : MediaSessionService() {
     fun playBundle(bundle: YouTubeRepository.StreamBundle, backgroundOnly: Boolean = false) {
         val exo = player ?: return
         currentBundle = bundle
-        triedFallback = backgroundOnly
+        fallbackStage = if (backgroundOnly) 2 else 0
 
         val metadata = MediaMetadata.Builder()
             .setTitle(bundle.title)
             .setArtist(bundle.uploader)
             .build()
 
+        // Ưu tiên HLS Adaptive Bitrate cho CẢ video thường lẫn Live (mở nhanh, tự đổi chất lượng, hết giật)
+        startedWithHls = !backgroundOnly && !bundle.hlsUrl.isNullOrBlank()
         val source = when {
-            bundle.isLive && bundle.hlsUrl != null -> {
+            startedWithHls -> {
                 val item = MediaItem.Builder()
-                    .setUri(bundle.hlsUrl)
+                    .setUri(bundle.hlsUrl!!)
                     .setMediaMetadata(metadata)
                     .build()
                 HlsMediaSource.Factory(dataSourceFactory).createMediaSource(item)

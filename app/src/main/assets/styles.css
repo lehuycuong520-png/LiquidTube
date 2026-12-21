@@ -1252,7 +1252,7 @@ body {
   overflow: hidden;
   container-type: size;
   transform-origin: center center;
-  will-change: transform, opacity, border-radius;
+  will-change: transform, opacity;
 }
 
 .watch-sheet.from-mini {
@@ -1265,9 +1265,8 @@ body {
   animation: none !important;
   transform: translate3d(24%, 34%, 0) scale(0.36) !important;
   opacity: 0 !important;
-  border-radius: 26px !important;
   pointer-events: none;
-  transition: transform 0.32s var(--spring-fluid), opacity 0.22s ease, border-radius 0.32s var(--spring-fluid);
+  transition: transform 0.32s var(--spring-fluid), opacity 0.22s ease;
 }
 
 .watch-sheet.is-closing {
@@ -1328,12 +1327,10 @@ body {
   from {
     transform: translate3d(22%, 30%, 0) scale(0.4);
     opacity: 0.35;
-    border-radius: 24px;
   }
   to {
     transform: translate3d(0, 0, 0) scale(1);
     opacity: 1;
-    border-radius: 0;
   }
 }
 
@@ -1495,9 +1492,19 @@ body {
   pointer-events: none;
 }
 
+.player-bottom-controls {
+  margin-bottom: 12px;
+}
+
 .player-top-controls > *,
 .player-bottom-controls > * {
   pointer-events: auto;
+}
+
+.player-icon-btn svg,
+.player-center-btn svg,
+.player-seek-btn svg {
+  pointer-events: none;
 }
 
 .player-icon-btn {
@@ -1625,11 +1632,12 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 8px;
-  padding-top: 4px;
+  height: 22px;
+  padding-top: 18px;
   background: transparent;
   cursor: pointer;
-  z-index: 5;
+  touch-action: none;
+  z-index: 12;
 }
 
 .player-scrubber::before {
@@ -1640,6 +1648,11 @@ body {
   bottom: 0;
   height: 4px;
   background: rgba(255, 255, 255, 0.28);
+  transition: height 0.14s ease;
+}
+
+.player-scrubber.is-scrubbing::before {
+  height: 6px;
 }
 
 .player-scrubber-fill {
@@ -1647,7 +1660,30 @@ body {
   width: 0%;
   height: 4px;
   background: var(--yt-red);
-  transition: width 0.12s ease;
+  transition: width 0.12s ease, height 0.14s ease;
+}
+
+.player-scrubber.is-scrubbing .player-scrubber-fill {
+  height: 6px;
+  transition: none;
+}
+
+.player-scrubber-fill::after {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--yt-red);
+  box-shadow: 0 0 8px rgba(255, 45, 32, 0.7);
+  transform: translateY(-50%) scale(0);
+  transition: transform 0.14s var(--spring-bounce);
+}
+
+.player-scrubber.is-scrubbing .player-scrubber-fill::after {
+  transform: translateY(-50%) scale(1);
 }
 
 .watch-body {

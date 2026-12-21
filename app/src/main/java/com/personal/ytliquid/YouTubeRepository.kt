@@ -538,6 +538,7 @@ object YouTubeRepository {
                 put("live", isLive)
                 put("quality", when {
                     isLive -> "LIVE"
+                    hlsUrl != null -> "Auto"
                     bestVideoOnly != null && bestAudio != null -> "${bestVideoOnly.height}p"
                     bestMuxed != null -> "${bestMuxed.height}p"
                     else -> "Audio"

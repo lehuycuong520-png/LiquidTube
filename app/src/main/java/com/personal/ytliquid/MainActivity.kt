@@ -210,6 +210,7 @@ class MainActivity : AppCompatActivity() {
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
         uiHandler.post(progressRunnable)
+        requestNotificationPermissionIfNeeded()
     }
 
     private fun startAndBindPlaybackService() {
@@ -274,9 +275,15 @@ class MainActivity : AppCompatActivity() {
 
         miniPlayBtn.setOnClickListener {
             val exo = PlaybackService.currentInstance?.player ?: return@setOnClickListener
-            val nextPlay = !exo.playWhenReady
-            exo.playWhenReady = nextPlay
-            updateMiniPlayIcon(nextPlay)
+            if (exo.playbackState == Player.STATE_ENDED) {
+                exo.seekTo(0L)
+                exo.playWhenReady = true
+                updateMiniPlayIcon(true)
+            } else {
+                val nextPlay = !exo.playWhenReady
+                exo.playWhenReady = nextPlay
+                updateMiniPlayIcon(nextPlay)
+            }
         }
 
         miniCloseBtn.setOnClickListener {
@@ -464,6 +471,60 @@ class MainActivity : AppCompatActivity() {
         attachPlayerIfReady()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) {
+            val exo = PlaybackService.currentInstance?.player
+            if (exo != null && exo.isPlaying && (isPlayerVisible || isMiniMode)) {
+                enterPipNow(showErrorToast = false)
+            }
+        }
+    }
+
+    private fun enterPipNow(showErrorToast: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        attachPlayerIfReady()
+        val exo = PlaybackService.currentInstance?.player ?: return false
+        if (exo.mediaItemCount == 0) return false
+
+        webView.visibility = View.GONE
+        miniControlsOverlay.visibility = View.GONE
+        applyRoundedOutline(false)
+        playerContainer.animate().cancel()
+        playerContainer.translationX = 0f
+        playerContainer.translationY = 0f
+        playerContainer.scaleX = 1f
+        playerContainer.scaleY = 1f
+        val params = playerContainer.layoutParams as FrameLayout.LayoutParams
+        params.width = FrameLayout.LayoutParams.MATCH_PARENT
+        params.height = FrameLayout.LayoutParams.MATCH_PARENT
+        params.leftMargin = 0
+        params.topMargin = 0
+        playerContainer.layoutParams = params
+        playerContainer.alpha = 1f
+        playerContainer.visibility = View.VISIBLE
+        playerContainer.bringToFront()
+        playerContainer.requestLayout()
+
+        val pipParams = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .build()
+        val entered = try {
+            enterPictureInPictureMode(pipParams)
+        } catch (e: Exception) {
+            Log.d("LiquidTube", "enterPictureInPictureMode failed: ${e.message}")
+            false
+        }
+        if (!entered) {
+            webView.visibility = View.VISIBLE
+            if (isMiniMode) enterMiniMode() else webView.bringToFront()
+            if (showErrorToast) {
+                evalJs("window.showToast && window.showToast('Hãy bật quyền Hình trong hình (PiP) cho LiquidTube trong Cài đặt ứng dụng');")
+            }
+        }
+        return entered
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!isInPictureInPictureMode) {
@@ -616,7 +677,12 @@ class MainActivity : AppCompatActivity() {
         fun togglePlayPause() {
             runOnUiThread {
                 val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
-                exo.playWhenReady = !exo.playWhenReady
+                if (exo.playbackState == Player.STATE_ENDED) {
+                    exo.seekTo(0L)
+                    exo.playWhenReady = true
+                } else {
+                    exo.playWhenReady = !exo.playWhenReady
+                }
             }
         }
 
@@ -673,42 +739,12 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun enableBackgroundAudio() {
             runOnUiThread {
-                requestNotificationPermissionIfNeeded()
                 attachPlayerIfReady()
                 val exo = PlaybackService.currentInstance?.player ?: return@runOnUiThread
                 if (exo.mediaItemCount == 0) return@runOnUiThread
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    webView.visibility = View.GONE
-                    miniControlsOverlay.visibility = View.GONE
-                    applyRoundedOutline(false)
-                    playerContainer.animate().cancel()
-                    playerContainer.translationX = 0f
-                    playerContainer.translationY = 0f
-                    playerContainer.scaleX = 1f
-                    playerContainer.scaleY = 1f
-                    val params = playerContainer.layoutParams as FrameLayout.LayoutParams
-                    params.width = FrameLayout.LayoutParams.MATCH_PARENT
-                    params.height = FrameLayout.LayoutParams.MATCH_PARENT
-                    params.leftMargin = 0
-                    params.topMargin = 0
-                    playerContainer.layoutParams = params
-                    playerContainer.alpha = 1f
-                    playerContainer.visibility = View.VISIBLE
-                    playerContainer.requestLayout()
-
-                    val pipParams = PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9))
-                        .build()
-                    val entered = try {
-                        enterPictureInPictureMode(pipParams)
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (!entered) {
-                        webView.visibility = View.VISIBLE
-                        if (isMiniMode) enterMiniMode() else webView.bringToFront()
-                        moveTaskToBack(true)
-                    }
+                    // Không gọi xin quyền thông báo ngay lúc này vì hộp thoại hệ thống sẽ làm enterPictureInPictureMode bị hủy!
+                    enterPipNow(showErrorToast = true)
                 } else {
                     val bundle = lastBundle ?: return@runOnUiThread
                     val pos = exo.currentPosition

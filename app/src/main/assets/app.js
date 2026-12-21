@@ -217,8 +217,7 @@ const VIDEOS = [
     category: "tech",
     gradient: "linear-gradient(135deg, #c62828, #4527a0)",
     emoji: "📱",
-    tag: "NO ADS",
-    likes: "12N"
+    tag: "NO ADS"
   },
   {
     id: "v2",
@@ -235,8 +234,7 @@ const VIDEOS = [
     category: "live",
     gradient: "linear-gradient(135deg, #1a237e, #7b1fa2)",
     emoji: "🎧",
-    tag: "LIVE RADIO",
-    likes: "48N"
+    tag: "LIVE RADIO"
   },
   {
     id: "v3",
@@ -252,8 +250,7 @@ const VIDEOS = [
     category: "tech",
     gradient: "linear-gradient(135deg, #004d40, #0277bd)",
     emoji: "🎨",
-    tag: "UI / UX",
-    likes: "3,4N"
+    tag: "UI / UX"
   },
   {
     id: "v4",
@@ -269,8 +266,7 @@ const VIDEOS = [
     category: "music",
     gradient: "linear-gradient(135deg, #e65100, #ad1457)",
     emoji: "🎸",
-    tag: "AUDIO HD",
-    likes: "29N"
+    tag: "AUDIO HD"
   },
   {
     id: "v5",
@@ -286,8 +282,7 @@ const VIDEOS = [
     category: "gaming",
     gradient: "linear-gradient(135deg, #0d47a1, #283593)",
     emoji: "🎮",
-    tag: "ESPORTS",
-    likes: "19N"
+    tag: "ESPORTS"
   },
   {
     id: "v6",
@@ -303,8 +298,7 @@ const VIDEOS = [
     category: "podcast",
     gradient: "linear-gradient(135deg, #263238, #455a64)",
     emoji: "🎙️",
-    tag: "PODCAST",
-    likes: "2,1N"
+    tag: "PODCAST"
   }
 ];
 
@@ -350,7 +344,6 @@ const state = {
   relatedVideos: Array.isArray(saved?.relatedVideos)
     ? saved.relatedVideos.filter((v) => v && typeof v.id === "string" && typeof v.title === "string").slice(0, 20)
     : [],
-  likedIds: new Set(saved?.likedIds || []),
   savedIds: new Set(initialSavedIds),
   historyIds: initialHistoryIds,
   searchHistory: Array.isArray(saved?.searchHistory)
@@ -370,7 +363,6 @@ function persistState() {
       STORAGE_KEY,
       JSON.stringify({
         theme: state.theme,
-        likedIds: [...state.likedIds],
         savedIds: [...state.savedIds],
         historyIds: state.historyIds.slice(0, 30),
         searchHistory: state.searchHistory.slice(0, 15),
@@ -425,8 +417,7 @@ function ensureCustomVideo(ytId) {
       category: "all",
       gradient: "linear-gradient(135deg, #b71c1c, #262834)",
       emoji: "▶",
-      tag: "NO ADS",
-      likes: "Thích"
+      tag: "NO ADS"
     };
     state.customVideos = [existing, ...state.customVideos].slice(0, 30);
     persistState();
@@ -848,6 +839,8 @@ function render() {
   else if (state.tab === "library") renderLibraryTab();
   if (IS_ANDROID && currentWatchMode === "mini") {
     requestAnimationFrame(updateMiniChromeState);
+  } else if (!IS_ANDROID && !miniPlayer.classList.contains("hidden")) {
+    scheduleMiniPosition(true);
   }
 }
 
@@ -1290,7 +1283,11 @@ function submitSearchQuery(rawQuery) {
     runAndroidSearch(raw);
   } else {
     state.search = raw.toLowerCase();
-    closeWatch(true);
+    if (!watchSheet.classList.contains("hidden")) {
+      minimizeWatch();
+    } else {
+      render();
+    }
   }
 }
 
@@ -1404,7 +1401,7 @@ if (searchDropdown) {
   });
 }
 
-// Navigation listeners
+// Navigation listeners (giữ nguyên video thu nhỏ khi chuyển tab Trang chủ / Đăng ký / Thư viện)
 document.querySelectorAll(".bnav-item[data-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const changed = state.tab !== btn.dataset.tab;
@@ -1414,7 +1411,11 @@ document.querySelectorAll(".bnav-item[data-tab]").forEach((btn) => {
     screenContent.scrollTop = 0;
     lastScrollTop = 0;
     setChromeHidden(false);
-    closeWatch(true);
+    if (!watchSheet.classList.contains("hidden")) {
+      minimizeWatch();
+    } else {
+      render();
+    }
     if (changed) playTabReveal();
   });
 });
@@ -1432,7 +1433,11 @@ document.getElementById("brandHome").addEventListener("click", () => {
   screenContent.scrollTop = 0;
   lastScrollTop = 0;
   setChromeHidden(false);
-  closeWatch();
+  if (!watchSheet.classList.contains("hidden")) {
+    minimizeWatch();
+  } else {
+    render();
+  }
 });
 
 // Search / dán link YouTube
@@ -1781,22 +1786,82 @@ function seekBy(deltaSec) {
 rewindBtn.addEventListener("click", () => seekBy(-10));
 forwardBtn.addEventListener("click", () => seekBy(10));
 
-playerScrubber.addEventListener("click", (e) => {
-  if (!state.activeVideo || state.activeVideo.live) return;
-  const rect = playerScrubber.getBoundingClientRect();
-  const isRotated = document.getElementById("watchPlayer").classList.contains("is-css-fullscreen");
-  const ratio = isRotated
-    ? (e.clientY - rect.top) / rect.height
-    : (e.clientX - rect.left) / rect.width;
-  const clamped = Math.min(1, Math.max(0, ratio));
-  if (IS_ANDROID) {
-    window.AndroidApp.seekToRatio(clamped);
-    return;
+// Thanh tua video: hỗ trợ cả chạm trực tiếp lẫn kéo trượt mượt bằng ngón tay / chuột
+(function attachScrubberControls() {
+  let scrubbing = false;
+  let scrubPointerId = null;
+  let lastRatio = 0;
+
+  function calcRatio(e) {
+    const rect = playerScrubber.getBoundingClientRect();
+    const isRotated = document.getElementById("watchPlayer").classList.contains("is-css-fullscreen");
+    const raw = isRotated
+      ? (e.clientY - rect.top) / (rect.height || 1)
+      : (e.clientX - rect.left) / (rect.width || 1);
+    return Math.min(1, Math.max(0, raw));
   }
-  if (!state.durationSec) return;
-  state.currentSec = Math.round(state.durationSec * clamped);
-  updatePlayerTimeUI();
-});
+
+  function previewRatio(ratio) {
+    lastRatio = ratio;
+    document.getElementById("scrubberFill").style.width = `${(ratio * 100).toFixed(2)}%`;
+    if (state.durationSec > 0) {
+      const previewSec = Math.round(state.durationSec * ratio);
+      const durLabel = formatDuration(state.durationSec);
+      document.getElementById("playerTime").textContent = `${formatDuration(previewSec)} / ${durLabel}`;
+    }
+  }
+
+  function commitRatio(ratio) {
+    if (IS_ANDROID) {
+      window.AndroidApp.seekToRatio(ratio);
+      return;
+    }
+    if (!state.durationSec) return;
+    state.currentSec = Math.round(state.durationSec * ratio);
+    updatePlayerTimeUI();
+  }
+
+  playerScrubber.addEventListener("pointerdown", (e) => {
+    if (!state.activeVideo || state.activeVideo.live) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.stopPropagation();
+    scrubbing = true;
+    scrubPointerId = e.pointerId;
+    playerScrubber.classList.add("is-scrubbing");
+    document.getElementById("watchPlayer").classList.remove("controls-hidden");
+    clearTimeout(controlsHideTimer);
+    try {
+      playerScrubber.setPointerCapture(scrubPointerId);
+    } catch {
+      // Bỏ qua
+    }
+    previewRatio(calcRatio(e));
+  });
+
+  playerScrubber.addEventListener("pointermove", (e) => {
+    if (!scrubbing || e.pointerId !== scrubPointerId) return;
+    e.stopPropagation();
+    previewRatio(calcRatio(e));
+  });
+
+  function finishScrub(e) {
+    if (!scrubbing || e.pointerId !== scrubPointerId) return;
+    e.stopPropagation();
+    try {
+      playerScrubber.releasePointerCapture(scrubPointerId);
+    } catch {
+      // Bỏ qua
+    }
+    scrubbing = false;
+    scrubPointerId = null;
+    playerScrubber.classList.remove("is-scrubbing");
+    commitRatio(lastRatio);
+    resetControlsAutoHide();
+  }
+
+  playerScrubber.addEventListener("pointerup", finishScrub);
+  playerScrubber.addEventListener("pointercancel", finishScrub);
+})();
 
 playPauseBtn.addEventListener("click", () => {
   if (IS_ANDROID) {
