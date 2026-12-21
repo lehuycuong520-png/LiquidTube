@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.kiosk.KioskList
 import org.schabi.newpipe.extractor.localization.ContentCountry
@@ -22,6 +23,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -30,6 +32,14 @@ object YouTubeRepository {
     private const val MAX_PREFERRED_HEIGHT = 720
     private const val STREAM_CACHE_MAX = 20
     private const val STREAM_CACHE_TTL_MS = 20L * 60L * 1000L
+    private const val MAX_FEED_ITEMS = 120
+    private const val AVATAR_CACHE_MAX = 200
+    private const val AVATAR_CACHE_FILE = "avatar_cache.json"
+    private const val HOME_FEED_CACHE_FILE = "home_feed_cache.json"
+
+    @Volatile
+    private var cacheDirRef: File? = null
+    private val diskLock = Any()
 
     private data class CachedStream(
         val bundle: StreamBundle,
@@ -53,8 +63,43 @@ object YouTubeRepository {
     @Volatile
     private var homeRefreshIdx = 0
 
+    @Volatile
+    private var catRefreshIdx = 0
+
     private val VN_MUSIC_QUERIES = listOf("nhạc việt mới nhất", "nhạc trẻ hot hiện nay", "nhạc ballad việt hay")
     private val VN_ENT_QUERIES = listOf("giải trí việt nam nổi bật", "vlog việt nam mới nhất", "tin tức giải trí việt nam")
+    private val VN_TECH_QUERIES = listOf(
+        "review điện thoại công nghệ mới nhất",
+        "đánh giá smartphone laptop mới nhất",
+        "tin tức công nghệ AI mới nhất"
+    )
+    private data class FeedCursor(
+        val mode: String, // "category" | "search"
+        val key: String,  // category name or search query
+        var activeQuery: String?,
+        var nextPage: Page?,
+        var topicIdx: Int,
+        val seenIds: MutableSet<String> = HashSet()
+    )
+
+    private val feedLock = Any()
+    private var activeCursor: FeedCursor? = null
+
+    private val VN_PODCAST_QUERIES = listOf(
+        "podcast tiếng việt mới nhất",
+        "podcast vietcetera mới nhất",
+        "podcast trò chuyện truyền cảm hứng mới nhất"
+    )
+    private val VN_HOME_INFINITE_QUERIES = listOf(
+        "nhạc trẻ hot hiện nay",
+        "giải trí việt nam nổi bật",
+        "review điện thoại công nghệ mới nhất",
+        "vlog du lịch ẩm thực việt nam mới nhất",
+        "podcast tiếng việt mới nhất",
+        "gaming việt nam mới nhất",
+        "tin tức công nghệ AI mới nhất",
+        "nhạc ballad việt hay"
+    )
 
     private fun normalizeImageUrl(raw: String?): String {
         val url = raw?.trim().orEmpty()
@@ -137,6 +182,9 @@ object YouTubeRepository {
         fetched.filterNotNull().forEach { (chUrl, avatar) ->
             result.put(chUrl, avatar)
         }
+        if (fetched.any { it != null }) {
+            savePersistedAvatars()
+        }
         result
     }
 
@@ -161,6 +209,87 @@ object YouTubeRepository {
     private fun putCachedStream(key: String, bundle: StreamBundle) {
         synchronized(streamCache) {
             streamCache[key] = CachedStream(bundle, System.currentTimeMillis())
+        }
+    }
+
+    fun initCacheDir(dir: File) {
+        if (cacheDirRef != null) return
+        cacheDirRef = dir
+        loadPersistedAvatars()
+    }
+
+    private fun loadPersistedAvatars() {
+        val dir = cacheDirRef ?: return
+        try {
+            val file = File(dir, AVATAR_CACHE_FILE)
+            if (!file.exists()) return
+            val obj = JSONObject(file.readText())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k)
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    channelAvatarCache[k] = v
+                }
+            }
+        } catch (_: Exception) {
+            // Bỏ qua nếu file cache cũ bị hỏng
+        }
+    }
+
+    private fun savePersistedAvatars() {
+        val dir = cacheDirRef ?: return
+        synchronized(diskLock) {
+            try {
+                val obj = JSONObject()
+                var count = 0
+                for ((k, v) in channelAvatarCache) {
+                    if (count >= AVATAR_CACHE_MAX) break
+                    if (k.isNotBlank() && v.isNotBlank()) {
+                        obj.put(k, v)
+                        count++
+                    }
+                }
+                File(dir, AVATAR_CACHE_FILE).writeText(obj.toString())
+            } catch (_: Exception) {
+                // Bỏ qua lỗi ghi cache đĩa
+            }
+        }
+    }
+
+    fun getCachedHomeFeed(): JSONObject? {
+        val dir = cacheDirRef ?: return null
+        return try {
+            val file = File(dir, HOME_FEED_CACHE_FILE)
+            if (!file.exists()) return null
+            val obj = JSONObject(file.readText())
+            val items = obj.optJSONArray("items")
+            if (obj.optBoolean("ok") && items != null && items.length() > 0) obj else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun saveHomeFeedCache(payload: JSONObject) {
+        val dir = cacheDirRef ?: return
+        synchronized(diskLock) {
+            try {
+                File(dir, HOME_FEED_CACHE_FILE).writeText(payload.toString())
+            } catch (_: Exception) {
+                // Bỏ qua lỗi ghi cache đĩa
+            }
+        }
+    }
+
+    suspend fun prefetchStream(videoUrlOrId: String) = withContext(Dispatchers.IO) {
+        if (videoUrlOrId.isBlank()) return@withContext
+        val url = if (videoUrlOrId.startsWith("http")) videoUrlOrId else "https://www.youtube.com/watch?v=$videoUrlOrId"
+        val key = extractVideoId(url)
+        if (getCachedStream(key) != null) return@withContext
+        try {
+            loadStreamDetail(url)
+        } catch (_: Exception) {
+            // Prefetch nền: nuốt lỗi an toàn
         }
     }
 
@@ -281,15 +410,30 @@ object YouTubeRepository {
         }
     }
 
-    private fun fetchSearchItems(query: String, limit: Int = 12): List<StreamInfoItem> {
+    private fun fetchSearchPage(query: String, limit: Int = 18): Pair<List<StreamInfoItem>, Page?> {
         return try {
             val extractor = ServiceList.YouTube.getSearchExtractor(query)
             extractor.fetchPage()
-            extractor.initialPage.items
-                .filterIsInstance<StreamInfoItem>()
-                .take(limit)
+            val page = extractor.initialPage
+            val items = page.items.filterIsInstance<StreamInfoItem>().take(limit)
+            items to page.nextPage
         } catch (_: Exception) {
-            emptyList()
+            emptyList<StreamInfoItem>() to null
+        }
+    }
+
+    private fun fetchSearchItems(query: String, limit: Int = 12): List<StreamInfoItem> {
+        return fetchSearchPage(query, limit).first
+    }
+
+    private fun fetchSearchContinuation(query: String, nextPage: Page, limit: Int = 20): Pair<List<StreamInfoItem>, Page?> {
+        return try {
+            val extractor = ServiceList.YouTube.getSearchExtractor(query)
+            val page = extractor.getPage(nextPage)
+            val items = page.items.filterIsInstance<StreamInfoItem>().take(limit)
+            items to page.nextPage
+        } catch (_: Exception) {
+            emptyList<StreamInfoItem>() to null
         }
     }
 
@@ -348,7 +492,18 @@ object YouTubeRepository {
                     merged.addAll(fetchSearchItems("nhạc trẻ hay nhất hiện nay", limit = 25))
                 }
 
-                merged.take(30).forEach { result.put(streamItemToJson(it, "all")) }
+                val initialList = merged.take(30)
+                initialList.forEach { result.put(streamItemToJson(it, "all")) }
+                synchronized(feedLock) {
+                    activeCursor = FeedCursor(
+                        mode = "category",
+                        key = "all",
+                        activeQuery = null,
+                        nextPage = null,
+                        topicIdx = homeRefreshIdx,
+                        seenIds = initialList.map { extractVideoId(it.url) }.toMutableSet()
+                    )
+                }
             } else {
                 // Tại VN, bỏ qua trending_music & trending_podcasts_episodes để tránh tốn thời gian chờ lỗi
                 val kioskId = when (category) {
@@ -365,20 +520,48 @@ object YouTubeRepository {
                 }
                 if (items.isNotEmpty()) {
                     items.forEach { result.put(streamItemToJson(it, category)) }
+                    synchronized(feedLock) {
+                        activeCursor = FeedCursor(
+                            mode = "category",
+                            key = category,
+                            activeQuery = null,
+                            nextPage = null,
+                            topicIdx = catRefreshIdx,
+                            seenIds = items.map { extractVideoId(it.url) }.toMutableSet()
+                        )
+                    }
                 } else {
+                    val rIdx = catRefreshIdx++
                     val query = when (category) {
-                        "music" -> "nhạc việt mới nhất"
-                        "tech" -> "đánh giá công nghệ mới"
-                        "gaming" -> "gaming việt nam"
+                        "music" -> VN_MUSIC_QUERIES[rIdx % VN_MUSIC_QUERIES.size]
+                        "tech" -> VN_TECH_QUERIES[rIdx % VN_TECH_QUERIES.size]
+                        "gaming" -> "gaming việt nam mới nhất"
                         "live" -> "lofi radio live 24/7"
-                        "podcast" -> "podcast tiếng việt"
+                        "podcast" -> VN_PODCAST_QUERIES[rIdx % VN_PODCAST_QUERIES.size]
                         else -> category
                     }
-                    fetchSearchItems(query, limit = 25)
-                        .forEach { result.put(streamItemToJson(it, category)) }
+                    val (searchItems, nextPg) = fetchSearchPage(query, limit = 25)
+                    searchItems.forEach { result.put(streamItemToJson(it, category)) }
+                    synchronized(feedLock) {
+                        activeCursor = FeedCursor(
+                            mode = "category",
+                            key = category,
+                            activeQuery = query,
+                            nextPage = nextPg,
+                            topicIdx = rIdx + 1,
+                            seenIds = searchItems.map { extractVideoId(it.url) }.toMutableSet()
+                        )
+                    }
                 }
             }
-            JSONObject().put("ok", true).put("items", result)
+            val hasMore = synchronized(feedLock) {
+                (activeCursor?.seenIds?.size ?: 0) < MAX_FEED_ITEMS
+            }
+            val payload = JSONObject().put("ok", true).put("items", result).put("hasMore", hasMore)
+            if (category == "all" && result.length() > 0) {
+                saveHomeFeedCache(payload)
+            }
+            payload
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("error", e.message ?: "Lỗi tải danh sách YouTube")
         }
@@ -388,16 +571,95 @@ object YouTubeRepository {
         ensureInit()
         val result = JSONArray()
         try {
-            val extractor = ServiceList.YouTube.getSearchExtractor(query)
-            extractor.fetchPage()
-            extractor.initialPage.items
-                .filterIsInstance<StreamInfoItem>()
-                .take(25)
-                .forEach { result.put(streamItemToJson(it, "all")) }
-            JSONObject().put("ok", true).put("items", result)
+            val (items, nextPg) = fetchSearchPage(query, limit = 25)
+            items.forEach { result.put(streamItemToJson(it, "all")) }
+            synchronized(feedLock) {
+                activeCursor = FeedCursor(
+                    mode = "search",
+                    key = query,
+                    activeQuery = query,
+                    nextPage = nextPg,
+                    topicIdx = 0,
+                    seenIds = items.map { extractVideoId(it.url) }.toMutableSet()
+                )
+            }
+            val hasMore = nextPg != null && items.size < MAX_FEED_ITEMS
+            JSONObject().put("ok", true).put("items", result).put("hasMore", hasMore)
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("error", e.message ?: "Lỗi tìm kiếm YouTube")
         }
+    }
+
+    private fun queryForCategory(category: String, idx: Int): String {
+        return when (category) {
+            "all" -> VN_HOME_INFINITE_QUERIES[idx % VN_HOME_INFINITE_QUERIES.size]
+            "music" -> VN_MUSIC_QUERIES[idx % VN_MUSIC_QUERIES.size]
+            "tech" -> VN_TECH_QUERIES[idx % VN_TECH_QUERIES.size]
+            "gaming" -> "gaming việt nam mới nhất"
+            "live" -> "lofi radio live 24/7"
+            "podcast" -> VN_PODCAST_QUERIES[idx % VN_PODCAST_QUERIES.size]
+            else -> category
+        }
+    }
+
+    suspend fun loadMoreFeed(): JSONObject = withContext(Dispatchers.IO) {
+        ensureInit()
+        val snapshot = synchronized(feedLock) { activeCursor?.copy(seenIds = activeCursor!!.seenIds.toMutableSet()) }
+            ?: return@withContext JSONObject().put("ok", true).put("items", JSONArray()).put("hasMore", false)
+
+        if (snapshot.seenIds.size >= MAX_FEED_ITEMS) {
+            return@withContext JSONObject().put("ok", true).put("items", JSONArray()).put("hasMore", false)
+        }
+
+        val collected = mutableListOf<StreamInfoItem>()
+        var curQuery = snapshot.activeQuery
+        var curNextPage = snapshot.nextPage
+        var curTopicIdx = snapshot.topicIdx
+        val categoryTag = if (snapshot.mode == "category") snapshot.key else "all"
+
+        // Tối đa 2 lần thử nếu trang đầu toàn video trùng
+        var attempts = 0
+        while (collected.isEmpty() && attempts < 2) {
+            attempts++
+            val (fetched, nextPg) = if (curQuery != null && curNextPage != null) {
+                fetchSearchContinuation(curQuery, curNextPage, limit = 20)
+            } else if (snapshot.mode == "category") {
+                val nextQuery = queryForCategory(snapshot.key, curTopicIdx++)
+                curQuery = nextQuery
+                fetchSearchPage(nextQuery, limit = 20)
+            } else {
+                emptyList<StreamInfoItem>() to null
+            }
+
+            curNextPage = nextPg
+            for (item in fetched) {
+                val vid = extractVideoId(item.url)
+                if (snapshot.seenIds.add(vid)) {
+                    collected.add(item)
+                    if (snapshot.seenIds.size >= MAX_FEED_ITEMS) break
+                }
+            }
+            if (curNextPage == null && snapshot.mode == "search") break
+        }
+
+        val result = JSONArray()
+        collected.forEach { result.put(streamItemToJson(it, categoryTag)) }
+
+        synchronized(feedLock) {
+            activeCursor?.let { live ->
+                if (live.mode == snapshot.mode && live.key == snapshot.key) {
+                    live.activeQuery = curQuery
+                    live.nextPage = curNextPage
+                    live.topicIdx = curTopicIdx
+                    live.seenIds.addAll(snapshot.seenIds)
+                }
+            }
+        }
+
+        val hasMore = snapshot.seenIds.size < MAX_FEED_ITEMS && (
+            curNextPage != null || snapshot.mode == "category"
+        )
+        JSONObject().put("ok", true).put("items", result).put("hasMore", hasMore)
     }
 
     suspend fun getSearchSuggestions(query: String): JSONObject = withContext(Dispatchers.IO) {
@@ -419,6 +681,7 @@ object YouTubeRepository {
 
     data class StreamBundle(
         val cacheKey: String,
+        val originalUrl: String,
         val json: JSONObject,
         val videoUrl: String?,
         val audioUrl: String?,
@@ -550,6 +813,7 @@ object YouTubeRepository {
 
             val bundle = StreamBundle(
                 cacheKey = cacheKey,
+                originalUrl = info.url ?: url,
                 json = detailJson,
                 videoUrl = chosenVideoUrl,
                 audioUrl = chosenAudioUrl,

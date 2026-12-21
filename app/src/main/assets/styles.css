@@ -103,6 +103,7 @@
 html,
 body {
   height: 100%;
+  overscroll-behavior-y: none;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   background: var(--stage-bg);
   color: var(--text);
@@ -220,6 +221,34 @@ body {
 
 [data-platform="android"] .top-glass-bar {
   padding-top: calc(10px + var(--safe-top));
+}
+
+[data-platform="android"] body {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+[data-platform="android"] input,
+[data-platform="android"] textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-platform="android"] .glass-regular {
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+}
+
+[data-platform="android"] .search-pill {
+  background-image: none;
+  background-color: var(--bg-accent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+[data-platform="android"] .watch-player {
+  will-change: auto;
 }
 
 [data-platform="android"] .search-overlay {
@@ -366,6 +395,30 @@ body {
   animation: spin 0.7s linear infinite;
 }
 
+.feed-more-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 16px 26px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.feed-more-loader .spinner {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+}
+
+.feed-end-note {
+  text-align: center;
+  padding: 14px 16px 28px;
+  font-size: 12px;
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -379,15 +432,14 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: none;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   padding-top: 94px;
   padding-bottom: 60px;
   scrollbar-width: none;
 }
 
-#tabContent {
-  will-change: transform;
-}
+/* Bỏ will-change cố định trên #tabContent để không giữ texture GPU khổng lồ khi lướt vô tận 60-120 video */
 
 /* ========== KÉO XUỐNG ĐỂ TẢI LẠI (PULL-TO-REFRESH) ========== */
 .ptr-indicator {
@@ -766,8 +818,6 @@ body {
     rgba(255, 86, 92, 0.22) 56%,
     rgba(255, 86, 92, 0.04) 100%
   );
-  backdrop-filter: blur(16px) saturate(185%);
-  -webkit-backdrop-filter: blur(16px) saturate(185%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     inset 0 -0.5px 0 rgba(255, 255, 255, 0.16),
@@ -783,8 +833,6 @@ body {
     rgba(255, 76, 86, 0.14) 56%,
     rgba(255, 76, 86, 0.02) 100%
   );
-  backdrop-filter: blur(16px) saturate(185%);
-  -webkit-backdrop-filter: blur(16px) saturate(185%);
   box-shadow:
     inset 0 1.2px 0 rgba(255, 255, 255, 0.95),
     inset 0 -0.5px 0 rgba(255, 76, 86, 0.14),
@@ -798,6 +846,8 @@ body {
   padding: 0;
   user-select: none;
   -webkit-user-select: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
 }
 
 .yt-thumb-box {
@@ -911,6 +961,8 @@ body {
   border-radius: 50%;
   object-fit: cover;
   display: block;
+  -webkit-user-drag: none;
+  pointer-events: none;
 }
 
 .yt-meta-text {
@@ -1257,7 +1309,7 @@ body {
 
 .watch-sheet.from-mini {
   transform-origin: 85% 86%;
-  animation: sheetFromMini 0.38s var(--spring-fluid);
+  animation: sheetFromMini 0.40s var(--spring-fluid);
 }
 
 .watch-sheet.is-minimizing {
@@ -1266,7 +1318,7 @@ body {
   transform: translate3d(24%, 34%, 0) scale(0.36) !important;
   opacity: 0 !important;
   pointer-events: none;
-  transition: transform 0.32s var(--spring-fluid), opacity 0.22s ease;
+  transition: transform 0.40s var(--spring-fluid), opacity 0.28s ease;
 }
 
 .watch-sheet.is-closing {
@@ -1698,9 +1750,7 @@ body {
   transition: opacity 0.24s ease;
 }
 
-.watch-body-inner {
-  will-change: transform;
-}
+/* Bỏ will-change cố định trên .watch-body-inner để tiết kiệm RAM GPU trên danh sách Tiếp theo */
 
 .watch-body::-webkit-scrollbar {
   display: none;
@@ -1866,8 +1916,8 @@ body {
   -webkit-user-select: none;
   will-change: transform, opacity;
   transform-origin: center center;
-  animation: miniPopIn 0.26s var(--spring-fluid);
-  transition: transform 0.34s var(--spring-fluid), opacity 0.22s ease, box-shadow 0.24s ease;
+  animation: miniPopIn 0.34s var(--spring-fluid);
+  transition: transform 0.38s var(--spring-fluid), opacity 0.26s ease, box-shadow 0.24s ease;
 }
 
 .mini-player.is-dragging {
@@ -1912,6 +1962,8 @@ body {
   height: 100%;
   object-fit: cover;
   display: block;
+  -webkit-user-drag: none;
+  pointer-events: none;
 }
 
 .mini-thumb-emoji {

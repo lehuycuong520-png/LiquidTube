@@ -62,11 +62,20 @@ function updateMiniChromeState() {
 window.onNativeMiniExpand = function () {
   if (!state.activeVideo) return;
   clearWatchTransitionClasses();
+  hidePlayerPoster(false);
+  embedContainer.classList.add("hidden");
+  embedContainer.innerHTML = "";
+  const playerEl = document.getElementById("watchPlayer");
+  if (playerEl) {
+    playerEl.style.background = "transparent";
+    playerEl.classList.remove("controls-hidden", "is-loading");
+  }
   miniPlayer.classList.add("hidden");
   watchSheet.classList.remove("hidden");
   currentWatchMode = "open";
   syncNativePlayerRect();
   setTimeout(syncNativePlayerRect, 60);
+  resetControlsAutoHide();
 };
 
 window.onNativeMiniClosed = function () {
@@ -133,13 +142,61 @@ const playerPosterOverlay = document.getElementById("playerPosterOverlay");
 const playerPosterImg = document.getElementById("playerPosterImg");
 let posterFadeTimer = null;
 
-function showPlayerPoster(thumbUrl, showSpinner = true) {
+function getThumbCandidates(v) {
+  const list = [];
+  const pushUnique = (u) => {
+    if (u && typeof u === "string" && !list.includes(u)) list.push(u);
+  };
+  if (v && typeof v.ytId === "string" && /^[a-zA-Z0-9_-]{11}$/.test(v.ytId)) {
+    // Ưu tiên hq720.jpg (1280x720, không viền đen) -> sddefault.jpg (640x480) -> URL gốc -> hqdefault.jpg
+    pushUnique(`https://i.ytimg.com/vi/${v.ytId}/hq720.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${v.ytId}/sddefault.jpg`);
+    if (v.thumbUrl) pushUnique(v.thumbUrl);
+    pushUnique(`https://i.ytimg.com/vi/${v.ytId}/hqdefault.jpg`);
+  } else if (v && v.thumbUrl) {
+    pushUnique(v.thumbUrl);
+  }
+  return list;
+}
+
+function advanceThumbFallback(img) {
+  if (!(img instanceof HTMLImageElement)) return false;
+  const raw = img.dataset.thumbFallbacks;
+  if (!raw) return false;
+  try {
+    const queue = JSON.parse(raw);
+    if (Array.isArray(queue) && queue.length > 0) {
+      const next = queue.shift();
+      img.dataset.thumbFallbacks = JSON.stringify(queue);
+      if (next && img.src !== next) {
+        img.src = next;
+        return true;
+      }
+    }
+  } catch {
+    // Bỏ qua nếu dữ liệu fallback không hợp lệ
+  }
+  img.dataset.thumbFallbacks = "[]";
+  return false;
+}
+
+function showPlayerPoster(vOrUrl, showSpinner = true) {
   if (!playerPosterOverlay || !playerPosterImg) return;
   clearTimeout(posterFadeTimer);
+  let candidates = [];
+  if (typeof vOrUrl === "string") {
+    if (vOrUrl) candidates = [vOrUrl];
+  } else if (vOrUrl) {
+    candidates = getThumbCandidates(vOrUrl);
+  }
+  const thumbUrl = candidates[0] || "";
+  const fallbacks = candidates.slice(1);
   if (thumbUrl) {
+    playerPosterImg.dataset.thumbFallbacks = JSON.stringify(fallbacks);
     playerPosterImg.src = thumbUrl;
     playerPosterImg.style.display = "block";
   } else {
+    playerPosterImg.dataset.thumbFallbacks = "[]";
     playerPosterImg.removeAttribute("src");
     playerPosterImg.style.display = "none";
   }
@@ -340,6 +397,9 @@ const state = {
   liveFeedItems: [],
   liveFeedLoading: false,
   liveFeedError: "",
+  feedLoadingMore: false,
+  feedHasMore: true,
+  feedGenSeq: 0,
   searchResults: null,
   relatedVideos: Array.isArray(saved?.relatedVideos)
     ? saved.relatedVideos.filter((v) => v && typeof v.id === "string" && typeof v.title === "string").slice(0, 20)
@@ -495,9 +555,11 @@ function renderVideoCard(v) {
   const safeDuration = escapeHtml(v.duration);
   const safeId = escapeHtml(v.id);
 
-  const thumbSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${escapeHtml(v.ytId)}/hqdefault.jpg` : "");
+  const thumbCandidates = getThumbCandidates(v);
+  const thumbSrc = thumbCandidates[0] || "";
+  const thumbFallbacksAttr = escapeHtml(JSON.stringify(thumbCandidates.slice(1)));
   const thumbContent = thumbSrc
-    ? `<img class="yt-thumb-img" src="${escapeHtml(thumbSrc)}" alt="${safeTitle}" loading="lazy" referrerpolicy="no-referrer" data-fallback-gradient="${escapeHtml(v.gradient)}" />`
+    ? `<img class="yt-thumb-img" src="${escapeHtml(thumbSrc)}" alt="${safeTitle}" loading="lazy" referrerpolicy="no-referrer" data-fallback-gradient="${escapeHtml(v.gradient)}" data-thumb-fallbacks="${thumbFallbacksAttr}" />`
     : `<div class="yt-thumb-art" style="background: ${v.gradient};">
         <span class="yt-thumb-emoji">${v.emoji}</span>
         <span class="yt-thumb-tag">${escapeHtml(v.tag)}</span>
@@ -533,42 +595,134 @@ function renderVideoCard(v) {
   `;
 }
 
-async function fetchAndroidFeed(category) {
+const MAX_FEED_ITEMS = 120;
+
+function removeFeedFooter() {
+  tabContent.querySelectorAll(".feed-more-loader, .feed-end-note").forEach((el) => el.remove());
+}
+
+function showFeedMoreLoader() {
+  removeFeedFooter();
+  tabContent.insertAdjacentHTML(
+    "beforeend",
+    `<div class="feed-more-loader"><div class="spinner"></div><span>Đang tải thêm video...</span></div>`
+  );
+}
+
+function showFeedEndNote() {
+  removeFeedFooter();
+  if (state.liveFeedItems.length >= 10) {
+    tabContent.insertAdjacentHTML(
+      "beforeend",
+      `<div class="feed-end-note">Đã hiển thị hết video</div>`
+    );
+  }
+}
+
+async function fetchAndroidFeed(category, silent = false) {
   if (!IS_ANDROID) return;
-  state.liveFeedLoading = true;
-  state.liveFeedError = "";
-  state.searchResults = null;
-  if (state.tab === "home") renderHomeTab();
+  const reqGen = ++state.feedGenSeq;
+  state.feedLoadingMore = false;
+  state.feedHasMore = true;
+  const hasExisting = state.liveFeedItems.length > 0;
+  if (!silent || !hasExisting) {
+    state.liveFeedLoading = true;
+    state.liveFeedError = "";
+    state.searchResults = null;
+    if (state.tab === "home") renderHomeTab();
+  }
 
   const res = await callNativeAsync("loadCategory", category);
+  if (reqGen !== state.feedGenSeq) return;
   state.liveFeedLoading = false;
-  if (res && res.ok && Array.isArray(res.items)) {
+  if (res && res.ok && Array.isArray(res.items) && res.items.length > 0) {
     state.liveFeedItems = res.items;
     state.liveFeedError = "";
+    state.feedHasMore = res.hasMore !== false && res.items.length < MAX_FEED_ITEMS;
     requestMissingChannelAvatars(res.items);
-  } else {
+  } else if (!silent || !hasExisting) {
     state.liveFeedError = (res && res.error) || "Không tải được danh sách YouTube";
+    state.feedHasMore = false;
   }
   if (state.tab === "home") renderHomeTab();
 }
 
-async function runAndroidSearch(query) {
+async function runAndroidSearch(query, silent = false) {
   if (!IS_ANDROID || !query.trim()) return;
-  state.liveFeedLoading = true;
-  state.liveFeedError = "";
-  if (state.tab === "home") renderHomeTab();
+  const reqGen = ++state.feedGenSeq;
+  state.feedLoadingMore = false;
+  state.feedHasMore = true;
+  const hasExisting = state.liveFeedItems.length > 0;
+  if (!silent || !hasExisting) {
+    state.liveFeedLoading = true;
+    state.liveFeedError = "";
+    if (state.tab === "home") renderHomeTab();
+  }
 
   const res = await callNativeAsync("searchVideos", query.trim());
+  if (reqGen !== state.feedGenSeq) return;
   state.liveFeedLoading = false;
   if (res && res.ok && Array.isArray(res.items)) {
     state.searchResults = res.items;
     state.liveFeedItems = res.items;
     state.liveFeedError = "";
+    state.feedHasMore = res.hasMore === true && res.items.length < MAX_FEED_ITEMS;
     requestMissingChannelAvatars(res.items);
-  } else {
+  } else if (!silent || !hasExisting) {
     state.liveFeedError = (res && res.error) || "Lỗi tìm kiếm YouTube";
+    state.feedHasMore = false;
   }
   if (state.tab === "home") renderHomeTab();
+}
+
+async function loadMoreAndroidFeed() {
+  if (!IS_ANDROID || state.tab !== "home") return;
+  if (state.liveFeedLoading || state.feedLoadingMore || !state.feedHasMore) return;
+  if (!watchSheet.classList.contains("hidden") || !searchOverlay.classList.contains("hidden")) return;
+  if (state.liveFeedItems.length === 0 || state.liveFeedItems.length >= MAX_FEED_ITEMS) {
+    state.feedHasMore = false;
+    showFeedEndNote();
+    return;
+  }
+  if (typeof window.AndroidApp?.loadMoreFeed !== "function") return;
+
+  const reqGen = state.feedGenSeq;
+  state.feedLoadingMore = true;
+  showFeedMoreLoader();
+
+  const res = await callNativeAsync("loadMoreFeed", "");
+  if (reqGen !== state.feedGenSeq || state.tab !== "home") return;
+  state.feedLoadingMore = false;
+  removeFeedFooter();
+
+  if (res && res.ok && Array.isArray(res.items) && res.items.length > 0) {
+    const domIds = new Set(
+      [...tabContent.querySelectorAll(".yt-video-card[data-video-id]")].map((el) => el.dataset.videoId)
+    );
+    const knownIds = new Set(state.liveFeedItems.map((v) => v.id));
+    const fresh = [];
+    for (const item of res.items) {
+      if (!item || !item.id || knownIds.has(item.id)) continue;
+      knownIds.add(item.id);
+      if (state.liveFeedItems.length < MAX_FEED_ITEMS) {
+        state.liveFeedItems.push(item);
+        if (state.searchResults) state.searchResults.push(item);
+        if (!domIds.has(item.id)) {
+          domIds.add(item.id);
+          fresh.push(item);
+        }
+      }
+    }
+    if (fresh.length > 0) {
+      tabContent.insertAdjacentHTML("beforeend", fresh.map(renderVideoCard).join(""));
+      requestMissingChannelAvatars(fresh);
+    }
+    state.feedHasMore = res.hasMore !== false && state.liveFeedItems.length < MAX_FEED_ITEMS;
+    if (!state.feedHasMore) showFeedEndNote();
+  } else {
+    state.feedHasMore = false;
+    showFeedEndNote();
+  }
 }
 
 function requestMissingChannelAvatars(items) {
@@ -907,8 +1061,7 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
     document.getElementById("saveBtn").classList.remove("hidden");
 
     playerEl.style.background = "transparent";
-    const posterSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${v.ytId}/hqdefault.jpg` : "");
-    showPlayerPoster(posterSrc);
+    showPlayerPoster(v);
     setPlayPauseIcon(true);
     timeEl.textContent = "Đang tải luồng phát...";
     timeEl.classList.remove("live");
@@ -1139,10 +1292,12 @@ function minimizeWatch() {
 
   // Trên Web preview: dùng #miniPlayer HTML + thumbnail sạch
   currentWatchMode = "none";
-  const thumbSrc = v.thumbUrl || (v.ytId ? `https://i.ytimg.com/vi/${escapeHtml(v.ytId)}/hqdefault.jpg` : "");
+  const thumbCandidates = getThumbCandidates(v);
+  const thumbSrc = thumbCandidates[0] || "";
+  const thumbFallbacksAttr = escapeHtml(JSON.stringify(thumbCandidates.slice(1)));
   if (thumbSrc) {
     miniThumb.style.background = v.gradient;
-    miniThumb.innerHTML = `<img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(v.title)}" referrerpolicy="no-referrer" />`;
+    miniThumb.innerHTML = `<img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(v.title)}" draggable="false" referrerpolicy="no-referrer" data-thumb-fallbacks="${thumbFallbacksAttr}" />`;
   } else {
     miniThumb.style.background = v.gradient;
     miniThumb.innerHTML = "";
@@ -1159,7 +1314,7 @@ function minimizeWatch() {
   watchTransitionTimer = setTimeout(() => {
     watchSheet.classList.add("hidden");
     clearWatchTransitionClasses();
-  }, 290);
+  }, 410);
 
   render();
 }
@@ -1203,11 +1358,14 @@ function resetSearch() {
 }
 
 function setChromeHidden(hidden) {
-  phoneFrame.classList.toggle("chrome-hidden", hidden);
-  if (IS_ANDROID && currentWatchMode === "mini") {
-    updateMiniChromeState();
+  const next = !!hidden;
+  if (phoneFrame.classList.contains("chrome-hidden") === next) return;
+  phoneFrame.classList.toggle("chrome-hidden", next);
+  if (IS_ANDROID) {
+    if (currentWatchMode === "mini") updateMiniChromeState();
+  } else {
+    scheduleMiniPosition(true);
   }
-  scheduleMiniPosition(true);
 }
 
 // Ẩn header, chip danh mục & dock khi cuộn xuống; hiện lại khi cuộn lên
@@ -1229,6 +1387,15 @@ screenContent.addEventListener(
       setChromeHidden(false);
       lastScrollTop = current;
     }
+    // Lướt vô tận: tự tải thêm video khi cuộn còn cách đáy <= 450px trên Trang chủ
+    if (
+      IS_ANDROID &&
+      state.tab === "home" &&
+      delta >= 0 &&
+      screenContent.scrollTop + screenContent.clientHeight >= screenContent.scrollHeight - 450
+    ) {
+      loadMoreAndroidFeed();
+    }
   },
   { passive: true }
 );
@@ -1241,10 +1408,11 @@ function setSearchOpen(open) {
   } else if (searchDropdown) {
     searchDropdown.classList.add("hidden");
   }
-  if (IS_ANDROID && currentWatchMode === "mini") {
-    updateMiniChromeState();
+  if (IS_ANDROID) {
+    if (currentWatchMode === "mini") updateMiniChromeState();
+  } else {
+    scheduleMiniPosition(true);
   }
-  scheduleMiniPosition(true);
 }
 
 const CLOCK_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><polyline points="12 7.5 12 12 15 13.8"/></svg>`;
@@ -1699,6 +1867,7 @@ function applyMiniPosition(animate = false) {
     }, 80);
   }
 
+  miniPlayer.addEventListener("dragstart", (e) => e.preventDefault());
   miniPlayer.addEventListener("pointerup", finishMiniDrag);
   miniPlayer.addEventListener("pointercancel", finishMiniDrag);
 })();
@@ -1984,9 +2153,9 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
     try {
       if (IS_ANDROID && state.tab === "home") {
         if (state.searchResults && searchInput.value.trim()) {
-          await Promise.all([runAndroidSearch(searchInput.value.trim()), minDelay]);
+          await Promise.all([runAndroidSearch(searchInput.value.trim(), true), minDelay]);
         } else {
-          await Promise.all([fetchAndroidFeed(state.category), minDelay]);
+          await Promise.all([fetchAndroidFeed(state.category, true), minDelay]);
         }
       } else {
         render();
@@ -2159,8 +2328,7 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
         watchSheet.classList.add("is-dragging");
         // Trên Android, PlayerView native không co theo CSS -> tạm ẩn và hiện ảnh bìa sạch (không vòng xoay)
         if (IS_ANDROID && state.activeVideo) {
-          const av = state.activeVideo;
-          showPlayerPoster(av.thumbUrl || (av.ytId ? `https://i.ytimg.com/vi/${av.ytId}/hqdefault.jpg` : ""), false);
+          showPlayerPoster(state.activeVideo, false);
           window.AndroidApp.setPlayerRect(0, 0, 0, 0, false, false);
         }
       }
@@ -2229,6 +2397,7 @@ document.getElementById("phoneFrame").addEventListener(
       return;
     }
     if (img instanceof HTMLImageElement && img.classList.contains("yt-thumb-img")) {
+      if (advanceThumbFallback(img)) return;
       const box = img.parentElement;
       if (box) {
         img.remove();
@@ -2238,6 +2407,30 @@ document.getElementById("phoneFrame").addEventListener(
         fallback.innerHTML = `<span class="yt-thumb-emoji">▶</span><span class="yt-thumb-tag">NO ADS</span>`;
         box.prepend(fallback);
       }
+      return;
+    }
+    if (img instanceof HTMLImageElement && img.closest("#miniThumb")) {
+      if (advanceThumbFallback(img)) return;
+      img.remove();
+      return;
+    }
+    if (img instanceof HTMLImageElement && img.id === "playerPosterImg") {
+      if (advanceThumbFallback(img)) return;
+      img.style.display = "none";
+    }
+  },
+  true
+);
+
+// Bắt ảnh xám giữ chỗ 120x90 của YouTube (khi load trả về 200 nhưng không phải ảnh HD thật)
+document.getElementById("phoneFrame").addEventListener(
+  "load",
+  (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    if (!img.dataset.thumbFallbacks || img.dataset.thumbFallbacks === "[]") return;
+    if (img.naturalWidth > 0 && img.naturalWidth <= 120) {
+      advanceThumbFallback(img);
     }
   },
   true
@@ -2284,7 +2477,24 @@ window.handleAndroidBack = function () {
 
 // Khởi chạy
 setActiveNavTab(state.tab);
-render();
 if (IS_ANDROID) {
-  fetchAndroidFeed("all");
+  let hasCachedHome = false;
+  try {
+    if (typeof window.AndroidApp?.getCachedHomeFeed === "function") {
+      const raw = window.AndroidApp.getCachedHomeFeed();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.ok && Array.isArray(parsed.items) && parsed.items.length > 0) {
+          state.liveFeedItems = parsed.items;
+          hasCachedHome = true;
+        }
+      }
+    }
+  } catch {
+    // Bỏ qua nếu cache cũ lỗi
+  }
+  render();
+  fetchAndroidFeed("all", hasCachedHome);
+} else {
+  render();
 }

@@ -9,6 +9,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -19,6 +20,13 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -30,6 +38,10 @@ class PlaybackService : MediaSessionService() {
     private var currentBundle: YouTubeRepository.StreamBundle? = null
     private var fallbackStage = 0 // 0=primary(HLS), 1=progressive 720p, 2=muxed/360p
     private var startedWithHls = false
+    private var reExtractedForCurrent = false
+    private var currentBackgroundOnly = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var reExtractJob: Job? = null
     private lateinit var dataSourceFactory: OkHttpDataSource.Factory
     private lateinit var chunkedDataSourceFactory: ChunkedYoutubeDataSource.Factory
 
@@ -48,7 +60,7 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        // Cân bằng mở nhanh & ổn định: đệm 1s mới phát, 2.5s sau khi khựng (tránh giật ngắt quãng)
+        // Cân bằng mở nhanh & ổn định: đệm 1s mới phát, 2.5s sau khi khựng, giữ 30s backBuffer để tua lùi -10s tức thì
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 20_000,
@@ -56,6 +68,7 @@ class PlaybackService : MediaSessionService() {
                 /* bufferForPlaybackMs = */ 1_000,
                 /* bufferForPlaybackAfterRebufferMs = */ 2_500
             )
+            .setBackBuffer(/* backBufferDurationMs = */ 30_000, /* retainBackBufferFromKeyframe = */ true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -83,6 +96,13 @@ class PlaybackService : MediaSessionService() {
                 YouTubeRepository.invalidateCache(bundle?.cacheKey)
                 if (bundle != null) {
                     val pos = exo.currentPosition.coerceAtLeast(0L)
+                    val isExpiredUrl = isExpiredOrForbiddenError(error)
+                    // Nếu HTTP 403/410 (URL hết hạn hoặc đổi Wi-Fi <-> 4G), nhảy thẳng sang re-extract
+                    // để tránh tốn thêm 2 lần request vô ích bằng bộ URL cũ đã hết hạn.
+                    if (isExpiredUrl && !reExtractedForCurrent && bundle.originalUrl.isNotBlank()) {
+                        triggerReExtract(bundle, pos, error)
+                        return
+                    }
                     // Lớp 1: Nếu đang phát HLS mà lỗi -> chuyển sang 720p Progressive (giữ đúng vị trí)
                     if (fallbackStage == 0 && startedWithHls) {
                         fallbackStage = 1
@@ -112,6 +132,11 @@ class PlaybackService : MediaSessionService() {
                             return
                         }
                     }
+                    // Lớp 3: Tự động trích xuất lại URL mới tối đa 1 lần
+                    if (!reExtractedForCurrent && bundle.originalUrl.isNotBlank()) {
+                        triggerReExtract(bundle, pos, error)
+                        return
+                    }
                 }
                 onPlaybackError?.invoke(error.localizedMessage ?: "Không phát được luồng video")
             }
@@ -120,6 +145,40 @@ class PlaybackService : MediaSessionService() {
         player = exo
         mediaSession = MediaSession.Builder(this, exo).build()
         currentInstance = this
+    }
+
+    private fun isExpiredOrForbiddenError(error: PlaybackException): Boolean {
+        var cause: Throwable? = error.cause
+        var depth = 0
+        while (cause != null && depth < 6) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                if (cause.responseCode == 403 || cause.responseCode == 410) return true
+            }
+            cause = cause.cause
+            depth++
+        }
+        return false
+    }
+
+    private fun triggerReExtract(
+        bundle: YouTubeRepository.StreamBundle,
+        posMs: Long,
+        error: PlaybackException
+    ) {
+        reExtractedForCurrent = true
+        val targetUrl = bundle.originalUrl
+        val bgOnly = currentBackgroundOnly
+        reExtractJob?.cancel()
+        reExtractJob = serviceScope.launch {
+            val refreshed = YouTubeRepository.loadStreamDetail(targetUrl)
+            if (!isActive || currentBundle?.cacheKey != bundle.cacheKey) return@launch
+            refreshed.onSuccess { freshBundle ->
+                onStreamFallback?.invoke("Đã làm mới luồng phát")
+                playBundle(freshBundle, backgroundOnly = bgOnly, seekMs = posMs, resetReExtract = false)
+            }.onFailure {
+                onPlaybackError?.invoke(error.localizedMessage ?: "Không phát được luồng video")
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -159,9 +218,24 @@ class PlaybackService : MediaSessionService() {
         exo.playWhenReady = true
     }
 
-    fun playBundle(bundle: YouTubeRepository.StreamBundle, backgroundOnly: Boolean = false) {
+    fun cancelPendingRecovery() {
+        reExtractJob?.cancel()
+        reExtractJob = null
+    }
+
+    fun playBundle(
+        bundle: YouTubeRepository.StreamBundle,
+        backgroundOnly: Boolean = false,
+        seekMs: Long = 0L,
+        resetReExtract: Boolean = true
+    ) {
         val exo = player ?: return
+        reExtractJob?.cancel()
         currentBundle = bundle
+        currentBackgroundOnly = backgroundOnly
+        if (resetReExtract) {
+            reExtractedForCurrent = false
+        }
         fallbackStage = if (backgroundOnly) 2 else 0
 
         val metadata = MediaMetadata.Builder()
@@ -218,6 +292,7 @@ class PlaybackService : MediaSessionService() {
 
         exo.setMediaSource(source)
         exo.prepare()
+        if (seekMs > 0L) exo.seekTo(seekMs)
         exo.playWhenReady = true
     }
 
@@ -229,6 +304,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        reExtractJob?.cancel()
+        serviceScope.cancel()
         currentInstance = null
         mediaSession?.run {
             player.release()
