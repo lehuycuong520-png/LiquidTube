@@ -2383,6 +2383,7 @@ rewindBtn.addEventListener("click", () => seekBy(-10));
 forwardBtn.addEventListener("click", () => seekBy(10));
 
 // Thanh tua video: hỗ trợ cả chạm trực tiếp lẫn kéo trượt mượt bằng ngón tay / chuột
+let lastScrubEndAt = 0;
 (function attachScrubberControls() {
   let scrubbing = false;
   let scrubPointerId = null;
@@ -2450,6 +2451,7 @@ forwardBtn.addEventListener("click", () => seekBy(10));
     }
     scrubbing = false;
     scrubPointerId = null;
+    lastScrubEndAt = Date.now();
     playerScrubber.classList.remove("is-scrubbing");
     commitRatio(lastRatio);
     resetControlsAutoHide();
@@ -2934,9 +2936,11 @@ function canSwipeHomeCategory() {
       if (playerScrubber.classList.contains("is-scrubbing")) return;
       if (e.target.closest("#playerScrubber, button")) return;
       const touchY = e.touches[0].clientY;
+      const scrubRect = playerScrubber.getBoundingClientRect();
+      // Chỉ cho phép vuốt thu nhỏ khi đặt ngón tay hoàn toàn phía trên thanh tua video
+      if (scrubRect.height > 0 && touchY >= scrubRect.top - 12) return;
       const rect = playerEl.getBoundingClientRect();
-      // Chừa vùng đệm 44px sát mép dưới dành riêng cho thanh tua video
-      if (rect.bottom - touchY <= 44) return;
+      if (rect.bottom - touchY <= 48) return;
       clearTimeout(snapRestoreTimer);
       startY = touchY;
       startX = e.touches[0].clientX;
@@ -3091,6 +3095,9 @@ document.getElementById("phoneFrame").addEventListener(
 window.handleAndroidBack = function () {
   const playerEl = document.getElementById("watchPlayer");
   if (!watchSheet.classList.contains("hidden")) {
+    if (playerScrubber.classList.contains("is-scrubbing") || Date.now() - lastScrubEndAt < 300) {
+      return true;
+    }
     if (IS_ANDROID && nativeFullscreen) {
       nativeFullscreen = false;
       currentWatchMode = "open";

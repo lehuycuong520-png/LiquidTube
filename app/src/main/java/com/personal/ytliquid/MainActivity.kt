@@ -11,6 +11,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -457,7 +458,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateScrubberGestureExclusion(enabled: Boolean, playerBottomPx: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val w = webView.width
+        val h = webView.height
+        if (!enabled || playerBottomPx <= 0 || w <= 0 || h <= 0) {
+            ViewCompat.setSystemGestureExclusionRects(webView, emptyList())
+            return
+        }
+        val density = resources.displayMetrics.density
+        val top = (playerBottomPx - (48f * density).toInt()).coerceAtLeast(0)
+        val bottom = (playerBottomPx + (8f * density).toInt()).coerceAtMost(h)
+        if (bottom > top) {
+            ViewCompat.setSystemGestureExclusionRects(webView, listOf(Rect(0, top, w, bottom)))
+        } else {
+            ViewCompat.setSystemGestureExclusionRects(webView, emptyList())
+        }
+    }
+
     private fun enterMiniMode(animate: Boolean = true) {
+        updateScrubberGestureExclusion(false, 0)
         val wasMini = isMiniMode
         val seq = ++transitionSeq
         isExpandAnimating = false
@@ -610,6 +630,7 @@ class MainActivity : AppCompatActivity() {
                     isExpandAnimating = false
                     resetPivotToCenter()
                     setLayerOrder(miniOnTop = false)
+                    updateScrubberGestureExclusion(true, lastTopInsetPx + normalH)
                     playerView.requestLayout()
                     playerContainer.invalidate()
                     webView.invalidate()
@@ -633,6 +654,7 @@ class MainActivity : AppCompatActivity() {
                 playerContainer.layoutParams = params
                 playerContainer.alpha = 1f
                 playerContainer.visibility = View.VISIBLE
+                updateScrubberGestureExclusion(true, lastTopInsetPx + normalH)
                 playerContainer.requestLayout()
                 playerView.requestLayout()
             }
@@ -642,6 +664,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopNativePlayback() {
+        updateScrubberGestureExclusion(false, 0)
         playJob?.cancel()
         prefetchJob?.cancel()
         playStartMs = 0L
@@ -758,6 +781,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
+            updateScrubberGestureExclusion(false, 0)
             isEnteringPip = false
             transitionSeq++
             isMiniAnimating = false
@@ -1083,6 +1107,7 @@ class MainActivity : AppCompatActivity() {
                 isPlayerVisible = visible
                 playerContainer.animate().cancel()
                 if (!visible || wCss <= 0f || hCss <= 0f) {
+                    updateScrubberGestureExclusion(false, 0)
                     if (!isMiniMode) {
                         playerContainer.visibility = View.GONE
                         playerContainer.alpha = 1f
@@ -1101,6 +1126,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 val targetLeft = 0
                 val targetTop = if (isFullscreen) 0 else lastTopInsetPx
+                val exclusionBottom = if (isFullscreen) webView.height else (targetTop + targetH)
+                updateScrubberGestureExclusion(true, exclusionBottom)
 
                 params.width = targetW
                 params.height = targetH
