@@ -344,14 +344,11 @@ object YouTubeRepository {
         if (!initialized) {
             synchronized(this) {
                 if (!initialized) {
-                    val sysLocale = Locale.getDefault()
-                    val lang = sysLocale.language.takeIf { it.isNotBlank() } ?: "vi"
-                    val country = sysLocale.country.takeIf { it.isNotBlank() } ?: "VN"
-                    activeCountry = country.uppercase(Locale.ROOT)
+                    activeCountry = "VN"
                     NewPipe.init(
                         DownloaderImpl.getInstance(),
-                        Localization(lang, country),
-                        ContentCountry(country)
+                        Localization("vi", "VN"),
+                        ContentCountry("VN")
                     )
                     initialized = true
                 }

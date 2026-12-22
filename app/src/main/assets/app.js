@@ -43,6 +43,7 @@ window.onNativeResult = function (reqId, payload) {
 let nativeFullscreen = false;
 let currentWatchMode = "none"; // "none" | "open" | "mini" | "full"
 let hd1080Enabled = false;
+let lastScrubEndAt = 0;
 
 function setQualityMode(enable1080, notifyNative = true) {
   hd1080Enabled = !!enable1080;
@@ -260,8 +261,11 @@ window.onNativeProgress = function (posSec, durSec, playing, buffering) {
     document.getElementById("scrubberFill").style.width = "100%";
     return;
   }
-  state.currentSec = posSec;
   if (durSec > 0) state.durationSec = durSec;
+  if (playerScrubber.classList.contains("is-scrubbing") || Date.now() - lastScrubEndAt < 450) {
+    return;
+  }
+  state.currentSec = posSec;
   const pct = state.durationSec > 0 ? Math.min(100, Math.max(0, (posSec / state.durationSec) * 100)) : 0;
   const durLabel = state.durationSec > 0 ? formatDuration(state.durationSec) : (state.activeVideo.duration || "00:00");
   document.getElementById("playerTime").textContent = buffering
@@ -404,7 +408,7 @@ const state = {
   libraryTab: "saved",
   category: "all",
   search: "",
-  theme: saved?.theme === "light" ? "light" : "dark",
+  theme: saved?.theme === "dark" ? "dark" : "light",
   isPlaying: true,
   currentSec: 0,
   durationSec: 0,
@@ -2388,63 +2392,95 @@ function seekBy(deltaSec) {
 rewindBtn.addEventListener("click", () => seekBy(-10));
 forwardBtn.addEventListener("click", () => seekBy(10));
 
-// Thanh tua video: hỗ trợ cả chạm trực tiếp lẫn kéo trượt mượt bằng ngón tay / chuột
-let lastScrubEndAt = 0;
+// Thanh tua video kiểu YouTube / TikTok: kéo tương đối theo độ trượt ngón tay (không nhảy đè chỗ chạm)
 (function attachScrubberControls() {
+  const DRAG_THRESHOLD_PX = 5;
   let scrubbing = false;
   let scrubPointerId = null;
+  let hasDragged = false;
+  let wasHidden = false;
+  let isRotated = false;
+  let startCoord = 0;
+  let trackSize = 1;
+  let startRatio = 0;
   let lastRatio = 0;
 
-  function calcRatio(e) {
+  function clampRatio(val) {
+    return Math.min(1, Math.max(0, val));
+  }
+
+  function calcAbsoluteRatio(e) {
     const rect = playerScrubber.getBoundingClientRect();
-    const isRotated = document.getElementById("watchPlayer").classList.contains("is-css-fullscreen");
-    const raw = isRotated
+    const rot = document.getElementById("watchPlayer").classList.contains("is-css-fullscreen");
+    const raw = rot
       ? (e.clientY - rect.top) / (rect.height || 1)
       : (e.clientX - rect.left) / (rect.width || 1);
-    return Math.min(1, Math.max(0, raw));
+    return clampRatio(raw);
   }
 
   function previewRatio(ratio) {
-    lastRatio = ratio;
-    document.getElementById("scrubberFill").style.width = `${(ratio * 100).toFixed(2)}%`;
+    const clamped = clampRatio(ratio);
+    lastRatio = clamped;
+    document.getElementById("scrubberFill").style.width = `${(clamped * 100).toFixed(2)}%`;
     if (state.durationSec > 0) {
-      const previewSec = Math.round(state.durationSec * ratio);
+      const previewSec = Math.round(state.durationSec * clamped);
       const durLabel = formatDuration(state.durationSec);
       document.getElementById("playerTime").textContent = `${formatDuration(previewSec)} / ${durLabel}`;
     }
   }
 
   function commitRatio(ratio) {
+    const clamped = clampRatio(ratio);
+    if (state.durationSec > 0) {
+      state.currentSec = Math.round(state.durationSec * clamped);
+    }
+    previewRatio(clamped);
     if (IS_ANDROID) {
-      window.AndroidApp.seekToRatio(ratio);
+      window.AndroidApp.seekToRatio(clamped);
       return;
     }
     if (!state.durationSec) return;
-    state.currentSec = Math.round(state.durationSec * ratio);
     updatePlayerTimeUI();
   }
 
   playerScrubber.addEventListener("pointerdown", (e) => {
-    if (!state.activeVideo || state.activeVideo.live) return;
+    if (!state.activeVideo || state.activeVideo.live || state.durationSec <= 0) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.stopPropagation();
+
+    const playerEl = document.getElementById("watchPlayer");
+    const rect = playerScrubber.getBoundingClientRect();
+    wasHidden = playerEl.classList.contains("controls-hidden");
+    isRotated = playerEl.classList.contains("is-css-fullscreen");
+    trackSize = (isRotated ? rect.height : rect.width) || 1;
+    startCoord = isRotated ? e.clientY : e.clientX;
+    startRatio = clampRatio(state.currentSec / state.durationSec);
+    lastRatio = startRatio;
+    hasDragged = false;
     scrubbing = true;
     scrubPointerId = e.pointerId;
+
     playerScrubber.classList.add("is-scrubbing");
-    document.getElementById("watchPlayer").classList.remove("controls-hidden");
+    playerEl.classList.remove("controls-hidden");
     clearTimeout(controlsHideTimer);
     try {
       playerScrubber.setPointerCapture(scrubPointerId);
     } catch {
       // Bỏ qua
     }
-    previewRatio(calcRatio(e));
   });
 
   playerScrubber.addEventListener("pointermove", (e) => {
     if (!scrubbing || e.pointerId !== scrubPointerId) return;
     e.stopPropagation();
-    previewRatio(calcRatio(e));
+    const curCoord = isRotated ? e.clientY : e.clientX;
+    const delta = curCoord - startCoord;
+    if (!hasDragged && Math.abs(delta) >= DRAG_THRESHOLD_PX) {
+      hasDragged = true;
+    }
+    if (hasDragged) {
+      previewRatio(startRatio + delta / trackSize);
+    }
   });
 
   function finishScrub(e) {
@@ -2455,11 +2491,25 @@ let lastScrubEndAt = 0;
     } catch {
       // Bỏ qua
     }
+    const isCancel = e.type === "pointercancel";
+    const dragged = hasDragged;
+    const prevHidden = wasHidden;
+    const savedStart = startRatio;
+    const savedLast = lastRatio;
+
     scrubbing = false;
     scrubPointerId = null;
+    hasDragged = false;
     lastScrubEndAt = Date.now();
     playerScrubber.classList.remove("is-scrubbing");
-    commitRatio(lastRatio);
+
+    if (isCancel) {
+      previewRatio(savedStart);
+    } else if (dragged) {
+      commitRatio(savedLast);
+    } else if (!prevHidden) {
+      commitRatio(calcAbsoluteRatio(e));
+    }
     resetControlsAutoHide();
   }
 

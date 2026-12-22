@@ -4,7 +4,7 @@
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#07080C">
+    android:background="#F3F4F8">
 
     <!-- Container bọc ExoPlayer + nút Miniplayer (nằm dưới WebView khi open/full, nổi lên trên khi mini) -->
     <FrameLayout

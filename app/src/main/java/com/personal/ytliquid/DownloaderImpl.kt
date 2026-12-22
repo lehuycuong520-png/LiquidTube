@@ -29,6 +29,7 @@ class DownloaderImpl private constructor() : Downloader() {
             .method(request.httpMethod(), body)
             .url(request.url())
             .addHeader("User-Agent", USER_AGENT)
+            .addHeader("Accept-Language", "vi-VN,vi;q=0.9")
 
         request.headers().forEach { (name, values) ->
             builder.removeHeader(name)
