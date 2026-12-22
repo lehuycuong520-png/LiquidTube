@@ -92,6 +92,8 @@ class MainActivity : AppCompatActivity() {
     private val flipInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
     private var loadJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var channelJob: Job? = null
+    private var channelMoreJob: Job? = null
     private var avatarJob: Job? = null
     private var playJob: Job? = null
     private var prefetchJob: Job? = null
@@ -843,6 +845,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun loadCategoryCached(category: String, reqId: String) {
+            loadJob?.cancel()
+            loadMoreJob?.cancel()
+            loadJob = scope.launch {
+                val res = YouTubeRepository.loadCategoryCached(category)
+                if (!isActive) return@launch
+                val safeJson = JSONObject.quote(res.toString())
+                evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+            }
+        }
+
+        @JavascriptInterface
         fun searchVideos(query: String, reqId: String) {
             loadJob?.cancel()
             loadMoreJob?.cancel()
@@ -863,6 +877,35 @@ class MainActivity : AppCompatActivity() {
                 val safeJson = JSONObject.quote(res.toString())
                 evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
             }
+        }
+
+        @JavascriptInterface
+        fun loadChannel(channelUrl: String, reqId: String) {
+            channelJob?.cancel()
+            channelMoreJob?.cancel()
+            channelJob = scope.launch {
+                val res = YouTubeRepository.loadChannel(channelUrl)
+                if (!isActive) return@launch
+                val safeJson = JSONObject.quote(res.toString())
+                evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+            }
+        }
+
+        @JavascriptInterface
+        fun loadMoreChannelVideos(unused: String, reqId: String) {
+            channelMoreJob?.cancel()
+            channelMoreJob = scope.launch {
+                val res = YouTubeRepository.loadMoreChannelVideos()
+                if (!isActive) return@launch
+                val safeJson = JSONObject.quote(res.toString())
+                evalJs("window.onNativeResult && window.onNativeResult(${JSONObject.quote(reqId)}, JSON.parse($safeJson));")
+            }
+        }
+
+        @JavascriptInterface
+        fun cancelChannelLoad() {
+            channelJob?.cancel()
+            channelMoreJob?.cancel()
         }
 
         @JavascriptInterface

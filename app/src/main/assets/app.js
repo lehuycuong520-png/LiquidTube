@@ -61,14 +61,15 @@ function updateMiniChromeState() {
   const cs = getComputedStyle(document.documentElement);
   const safeTop = parseFloat(cs.getPropertyValue("--safe-top")) || 0;
   const isSearchOpen = phoneFrame.classList.contains("search-open");
+  const isChannelOpen = phoneFrame.classList.contains("channel-open");
   const isChromeHidden = phoneFrame.classList.contains("chrome-hidden");
   const topGlassBar = document.getElementById("topGlassBar");
-  const topReserveDp = isSearchOpen
+  const topReserveDp = isSearchOpen || isChannelOpen
     ? safeTop + 48
     : isChromeHidden
       ? safeTop
       : (topGlassBar ? topGlassBar.offsetHeight : safeTop + 94);
-  const bottomReserveDp = isSearchOpen || isChromeHidden ? 0 : 48;
+  const bottomReserveDp = isSearchOpen || isChannelOpen || isChromeHidden ? 0 : 48;
   window.AndroidApp.updateMiniChrome(topReserveDp, bottomReserveDp);
 }
 
@@ -460,6 +461,7 @@ function getAllVideos() {
   const map = new Map();
   if (IS_ANDROID) {
     for (const v of state.liveFeedItems) map.set(v.id, v);
+    for (const v of channelState.videos) if (!map.has(v.id)) map.set(v.id, v);
     for (const v of state.relatedVideos) if (!map.has(v.id)) map.set(v.id, v);
     for (const v of state.customVideos) if (!map.has(v.id)) map.set(v.id, v);
     return [...map.values()];
@@ -516,7 +518,33 @@ const searchOverlay = document.getElementById("searchOverlay");
 const searchInput = document.getElementById("searchInput");
 const clearSearchBtn = document.getElementById("clearSearchBtn");
 const searchDropdown = document.getElementById("searchDropdown");
+const channelOverlay = document.getElementById("channelOverlay");
+const channelHeaderTitle = document.getElementById("channelHeaderTitle");
+const channelScroll = document.getElementById("channelScroll");
+const channelContent = document.getElementById("channelContent");
+const closeChannelBtn = document.getElementById("closeChannelBtn");
 const dockLens = document.getElementById("dockLens");
+
+const channelState = {
+  open: false,
+  url: "",
+  name: "",
+  avatarUrl: "",
+  avatarColor: "#cc2222",
+  initials: "YT",
+  subs: "",
+  verified: false,
+  bannerUrl: "",
+  description: "",
+  loading: false,
+  loadingMore: false,
+  hasMore: false,
+  error: "",
+  genSeq: 0,
+  videos: []
+};
+
+const VERIFIED_BADGE_SVG = `<span class="channel-verified" title="Đã xác minh" aria-label="Đã xác minh"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2.2a9.8 9.8 0 1 0 0 19.6 9.8 9.8 0 0 0 0-19.6zm4.6 7.5-5.3 5.3a.9.9 0 0 1-1.27 0l-2.6-2.6a.9.9 0 1 1 1.27-1.27l1.96 1.96 4.66-4.66a.9.9 0 1 1 1.28 1.27z"/></svg></span>`;
 const watchSheet = document.getElementById("watchSheet");
 const watchBody = document.getElementById("watchBody");
 const watchBodyInner = document.getElementById("watchBodyInner");
@@ -588,7 +616,7 @@ function renderVideoCard(v) {
   const avatarInner = v.avatarUrl
     ? `<img class="avatar-img" src="${escapeHtml(v.avatarUrl)}" alt="${escapeHtml(v.avatar)}" loading="lazy" referrerpolicy="no-referrer" data-fallback-initials="${escapeHtml(v.avatar)}" />`
     : escapeHtml(v.avatar);
-  const avatarHtml = `<div class="yt-avatar" style="background:${v.avatarColor}" data-channel-url="${escapeHtml(v.channelUrl || "")}" data-channel-name="${escapeHtml(v.channel || "")}" data-fallback-initials="${escapeHtml(v.avatar)}">${avatarInner}</div>`;
+  const avatarHtml = `<div class="yt-avatar" style="background:${v.avatarColor}" data-channel-url="${escapeHtml(v.channelUrl || "")}" data-channel-name="${escapeHtml(v.channel || "")}" data-channel-color="${escapeHtml(v.avatarColor || "#cc2222")}" data-channel-avatar-url="${escapeHtml(v.avatarUrl || "")}" data-fallback-initials="${escapeHtml(v.avatar)}">${avatarInner}</div>`;
 
   return `
     <article class="yt-video-card" data-video-id="${safeId}">
@@ -639,27 +667,45 @@ function showFeedEndNote() {
   }
 }
 
-async function fetchAndroidFeed(category, silent = false) {
+let feedSpinnerTimer = null;
+
+async function fetchAndroidFeed(category, silent = false, useCache = false) {
   if (!IS_ANDROID) return;
   const reqGen = ++state.feedGenSeq;
+  clearTimeout(feedSpinnerTimer);
   state.feedLoadingMore = false;
   state.feedHasMore = true;
   const hasExisting = state.liveFeedItems.length > 0;
+  const canUseCache = useCache && !silent && typeof window.AndroidApp?.loadCategoryCached === "function";
+
   if (!silent || !hasExisting) {
-    state.liveFeedLoading = true;
     state.liveFeedError = "";
     state.searchResults = null;
-    if (state.tab === "home") renderHomeTab();
+    if (canUseCache) {
+      // Tránh chớp vòng xoay khi lấy tức thì từ bộ nhớ đệm Kotlin
+      feedSpinnerTimer = setTimeout(() => {
+        if (reqGen === state.feedGenSeq && state.tab === "home") {
+          state.liveFeedLoading = true;
+          renderHomeTab();
+        }
+      }, 100);
+    } else {
+      state.liveFeedLoading = true;
+      if (state.tab === "home") renderHomeTab();
+    }
   }
 
-  const res = await callNativeAsync("loadCategory", category);
+  const res = canUseCache
+    ? await callNativeAsync("loadCategoryCached", category)
+    : await callNativeAsync("loadCategory", category);
   if (reqGen !== state.feedGenSeq) return;
+  clearTimeout(feedSpinnerTimer);
   state.liveFeedLoading = false;
   if (res && res.ok && Array.isArray(res.items) && res.items.length > 0) {
     state.liveFeedItems = res.items;
     state.liveFeedError = "";
     state.feedHasMore = res.hasMore !== false && res.items.length < MAX_FEED_ITEMS;
-    requestMissingChannelAvatars(res.items);
+    if (!res.fromCache) requestMissingChannelAvatars(res.items);
   } else if (!silent || !hasExisting) {
     state.liveFeedError = (res && res.error) || "Không tải được danh sách YouTube";
     state.feedHasMore = false;
@@ -1036,9 +1082,58 @@ function clearWatchTransitionClasses() {
 }
 
 function playTabReveal() {
-  tabContent.classList.remove("tab-fade-in");
+  tabContent.classList.remove("tab-fade-in", "cat-slide-left", "cat-slide-right");
   void tabContent.offsetWidth;
   tabContent.classList.add("tab-fade-in");
+}
+
+function playCategoryReveal(swipeDir) {
+  if (!swipeDir) return;
+  tabContent.classList.remove("tab-fade-in", "cat-slide-left", "cat-slide-right");
+  void tabContent.offsetWidth;
+  tabContent.classList.add(swipeDir > 0 ? "cat-slide-left" : "cat-slide-right");
+}
+
+function getHomeCategories() {
+  return [...document.querySelectorAll(".chip[data-category]")].map((c) => c.dataset.category);
+}
+
+function selectHomeCategory(category, { swipeDir = 0, useCache = true } = {}) {
+  const categories = getHomeCategories();
+  if (!categories.includes(category)) return;
+  const changed = state.category !== category || state.searchResults !== null;
+  state.category = category;
+  state.searchResults = null;
+  resetSearch();
+
+  let activeChip = null;
+  document.querySelectorAll(".chip[data-category]").forEach((c) => {
+    const isAct = c.dataset.category === category;
+    c.classList.toggle("active", isAct);
+    if (isAct) activeChip = c;
+  });
+
+  if (category === "all") {
+    chipsBar.scrollTo({ left: 0, behavior: "smooth" });
+  } else if (activeChip && typeof activeChip.scrollIntoView === "function") {
+    activeChip.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }
+
+  screenContent.scrollTop = 0;
+  lastScrollTop = 0;
+  setChromeHidden(false);
+  removeFeedFooter();
+
+  if (IS_ANDROID) {
+    if (changed || !state.liveFeedItems.length) {
+      fetchAndroidFeed(category, false, useCache);
+    }
+  } else {
+    renderHomeTab();
+  }
+  if (swipeDir !== 0 && changed) {
+    playCategoryReveal(swipeDir);
+  }
 }
 
 function openWatch(videoId, externalYtId = null, fromMini = false) {
@@ -1610,12 +1705,278 @@ if (searchDropdown) {
   });
 }
 
+function syncChannelSubBtn() {
+  const btn = document.getElementById("channelSubBtn");
+  if (!btn || !channelState.open) return;
+  const isSub = state.subscribedChannels.has(channelState.name);
+  btn.textContent = isSub ? "Đã đăng ký" : "Đăng ký";
+  btn.classList.toggle("subscribed", isSub);
+}
+
+function renderChannelFooter() {
+  channelContent.querySelectorAll(".channel-more-loader, .channel-end-note").forEach((el) => el.remove());
+  const listEl = channelContent.querySelector(".channel-videos-list");
+  if (!listEl) return;
+  if (channelState.loadingMore) {
+    listEl.insertAdjacentHTML(
+      "afterend",
+      `<div class="feed-more-loader channel-more-loader"><div class="spinner"></div><span>Đang tải thêm video...</span></div>`
+    );
+  } else if (!channelState.hasMore && channelState.videos.length >= 10) {
+    listEl.insertAdjacentHTML(
+      "afterend",
+      `<div class="feed-end-note channel-end-note">Đã hiển thị hết video của kênh</div>`
+    );
+  }
+}
+
+function renderChannelPage() {
+  if (!channelOverlay || !channelContent) return;
+  channelHeaderTitle.textContent = channelState.name || "Kênh";
+
+  const avatarInner = channelState.avatarUrl
+    ? `<img class="avatar-img" src="${escapeHtml(channelState.avatarUrl)}" alt="${escapeHtml(channelState.initials)}" referrerpolicy="no-referrer" data-fallback-initials="${escapeHtml(channelState.initials)}" />`
+    : escapeHtml(channelState.initials);
+  const bannerHtml = channelState.bannerUrl
+    ? `<div class="channel-banner-wrap"><img class="channel-banner-img" src="${escapeHtml(channelState.bannerUrl)}" alt="" referrerpolicy="no-referrer" /></div>`
+    : "";
+  const isSub = state.subscribedChannels.has(channelState.name);
+  const metaText = channelState.subs || (channelState.videos.length ? `${channelState.videos.length} video` : "");
+
+  let bodyHtml = "";
+  if (channelState.loading) {
+    bodyHtml = `<div class="loading-state"><div class="spinner"></div><div>Đang tải video của kênh...</div></div>`;
+  } else if (channelState.error) {
+    bodyHtml = `
+      <div class="empty-state">
+        <div style="font-size:32px;">📡</div>
+        <div>${escapeHtml(channelState.error)}</div>
+        <button class="yt-sub-btn" id="retryChannelBtn" type="button">Thử lại</button>
+      </div>
+    `;
+  } else if (!channelState.videos.length) {
+    bodyHtml = `<div class="empty-state"><div style="font-size:32px;">🎬</div><div>Kênh chưa có video hiển thị.</div></div>`;
+  } else {
+    bodyHtml = `
+      <div class="channel-section-title">Video</div>
+      <div class="channel-videos-list">${channelState.videos.map(renderVideoCard).join("")}</div>
+    `;
+  }
+
+  channelContent.innerHTML = `
+    ${bannerHtml}
+    <div class="channel-profile">
+      <div class="channel-profile-row">
+        <div class="channel-avatar-xl" style="background:${escapeHtml(channelState.avatarColor || "#cc2222")}">${avatarInner}</div>
+        <div class="channel-profile-info">
+          <div class="channel-name-row">
+            <h2 class="channel-name-text">${escapeHtml(channelState.name || "Kênh")}</h2>
+            ${channelState.verified ? VERIFIED_BADGE_SVG : ""}
+          </div>
+          ${metaText ? `<div class="channel-meta">${escapeHtml(metaText)}</div>` : ""}
+        </div>
+      </div>
+      ${channelState.description ? `<p class="channel-desc">${escapeHtml(channelState.description)}</p>` : ""}
+      <button class="yt-sub-btn channel-sub-btn ${isSub ? "subscribed" : ""}" id="channelSubBtn" type="button">${isSub ? "Đã đăng ký" : "Đăng ký"}</button>
+    </div>
+    ${bodyHtml}
+  `;
+
+  const subBtn = document.getElementById("channelSubBtn");
+  if (subBtn) {
+    subBtn.addEventListener("click", () => {
+      const ch = channelState.name;
+      if (!ch) return;
+      if (state.subscribedChannels.has(ch)) {
+        state.subscribedChannels.delete(ch);
+        showToast(`Đã hủy đăng ký ${ch}`);
+      } else {
+        state.subscribedChannels.add(ch);
+        showToast(`Đã đăng ký ${ch}`);
+      }
+      persistState();
+      syncChannelSubBtn();
+      if (state.activeVideo && state.activeVideo.channel === ch) {
+        updateWatchButtons();
+      }
+      if (state.tab === "subscriptions") {
+        renderSubscriptionsTab();
+      }
+    });
+  }
+
+  const retryBtn = document.getElementById("retryChannelBtn");
+  if (retryBtn) {
+    retryBtn.addEventListener("click", () => {
+      openChannelPage({
+        channelUrl: channelState.url,
+        channel: channelState.name,
+        avatarUrl: channelState.avatarUrl,
+        avatarColor: channelState.avatarColor,
+        avatar: channelState.initials,
+        subs: channelState.subs
+      });
+    });
+  }
+  renderChannelFooter();
+}
+
+async function openChannelPage(info) {
+  if (!info || !channelOverlay) return;
+  const chUrl = (info.channelUrl || "").trim();
+  const chName = (info.channel || "").trim() || "Kênh YouTube";
+  if (IS_ANDROID && (!chUrl || !chUrl.startsWith("http"))) {
+    showToast("Không tìm thấy đường dẫn kênh");
+    return;
+  }
+
+  const reqGen = ++channelState.genSeq;
+  channelState.open = true;
+  channelState.url = chUrl;
+  channelState.name = chName;
+  channelState.avatarUrl = info.avatarUrl || "";
+  channelState.avatarColor = info.avatarColor || "#cc2222";
+  channelState.initials = info.avatar || chName.slice(0, 2).toUpperCase();
+  channelState.subs = info.subs || "";
+  channelState.verified = false;
+  channelState.bannerUrl = "";
+  channelState.description = "";
+  channelState.loadingMore = false;
+  channelState.error = "";
+  channelState.videos = [];
+
+  setSearchOpen(false);
+  setChromeHidden(false);
+  phoneFrame.classList.add("channel-open");
+  channelOverlay.classList.remove("hidden");
+  channelScroll.scrollTop = 0;
+
+  if (IS_ANDROID) {
+    if (currentWatchMode === "mini") updateMiniChromeState();
+    channelState.loading = true;
+    channelState.hasMore = false;
+    renderChannelPage();
+
+    const res = await callNativeAsync("loadChannel", chUrl);
+    if (reqGen !== channelState.genSeq || !channelState.open) return;
+    channelState.loading = false;
+    if (res && res.ok && res.channel) {
+      const ch = res.channel;
+      channelState.url = ch.url || chUrl;
+      channelState.name = ch.name || chName;
+      channelState.avatarUrl = ch.avatarUrl || channelState.avatarUrl;
+      channelState.avatarColor = ch.avatarColor || channelState.avatarColor;
+      channelState.initials = ch.avatar || channelState.initials;
+      channelState.bannerUrl = ch.bannerUrl || "";
+      channelState.subs = ch.subs || channelState.subs;
+      channelState.verified = !!ch.verified;
+      channelState.description = ch.description || "";
+      channelState.videos = Array.isArray(res.items) ? res.items : [];
+      channelState.hasMore = res.hasMore === true && channelState.videos.length < MAX_FEED_ITEMS;
+      channelState.error = "";
+    } else {
+      channelState.error = (res && res.error) || "Không tải được thông tin kênh";
+      channelState.hasMore = false;
+    }
+    renderChannelPage();
+    return;
+  }
+
+  // Bản xem trước Web: lọc video mẫu của kênh ngay lập tức
+  const matched = getAllVideos().filter((v) => v.channel === chName);
+  channelState.loading = false;
+  channelState.hasMore = false;
+  channelState.verified = true;
+  channelState.description = `Kênh xem trước trên LiquidTube Web UI. Trong app Android APK, trang này tải trực tiếp banner, số người đăng ký và toàn bộ video thật từ YouTube.`;
+  channelState.videos = matched;
+  renderChannelPage();
+  scheduleMiniPosition(true);
+}
+
+function closeChannelPage() {
+  if (!channelState.open && channelOverlay?.classList.contains("hidden")) return;
+  channelState.genSeq++;
+  channelState.open = false;
+  channelState.loading = false;
+  channelState.loadingMore = false;
+  channelState.hasMore = false;
+  if (IS_ANDROID && typeof window.AndroidApp?.cancelChannelLoad === "function") {
+    window.AndroidApp.cancelChannelLoad();
+  }
+  phoneFrame.classList.remove("channel-open");
+  channelOverlay?.classList.add("hidden");
+  if (IS_ANDROID) {
+    if (currentWatchMode === "mini") updateMiniChromeState();
+  } else {
+    scheduleMiniPosition(true);
+  }
+}
+
+async function loadMoreChannelVideos() {
+  if (!IS_ANDROID || !channelState.open) return;
+  if (channelState.loading || channelState.loadingMore || !channelState.hasMore) return;
+  if (!watchSheet.classList.contains("hidden") || !searchOverlay.classList.contains("hidden")) return;
+  if (channelState.videos.length >= MAX_FEED_ITEMS) {
+    channelState.hasMore = false;
+    renderChannelFooter();
+    return;
+  }
+  if (typeof window.AndroidApp?.loadMoreChannelVideos !== "function") return;
+
+  const reqGen = channelState.genSeq;
+  channelState.loadingMore = true;
+  renderChannelFooter();
+
+  const res = await callNativeAsync("loadMoreChannelVideos", "");
+  if (reqGen !== channelState.genSeq || !channelState.open) return;
+  channelState.loadingMore = false;
+
+  const listEl = channelContent.querySelector(".channel-videos-list");
+  if (res && res.ok && Array.isArray(res.items) && res.items.length > 0 && listEl) {
+    const known = new Set(channelState.videos.map((v) => v.id));
+    const fresh = [];
+    for (const item of res.items) {
+      if (!item || !item.id || known.has(item.id)) continue;
+      known.add(item.id);
+      if (channelState.videos.length < MAX_FEED_ITEMS) {
+        channelState.videos.push(item);
+        fresh.push(item);
+      }
+    }
+    if (fresh.length > 0) {
+      listEl.insertAdjacentHTML("beforeend", fresh.map(renderVideoCard).join(""));
+    }
+    channelState.hasMore = res.hasMore === true && channelState.videos.length < MAX_FEED_ITEMS;
+  } else {
+    channelState.hasMore = false;
+  }
+  renderChannelFooter();
+}
+
+if (closeChannelBtn) {
+  closeChannelBtn.addEventListener("click", closeChannelPage);
+}
+
+if (channelScroll) {
+  channelScroll.addEventListener(
+    "scroll",
+    () => {
+      if (!IS_ANDROID || !channelState.open) return;
+      if (channelScroll.scrollTop + channelScroll.clientHeight >= channelScroll.scrollHeight - 450) {
+        loadMoreChannelVideos();
+      }
+    },
+    { passive: true }
+  );
+}
+
 // Navigation listeners (giữ nguyên video thu nhỏ khi chuyển tab Trang chủ / Đăng ký / Thư viện)
 document.querySelectorAll(".bnav-item[data-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const changed = state.tab !== btn.dataset.tab;
     setActiveNavTab(btn.dataset.tab);
     state.tab = btn.dataset.tab;
+    closeChannelPage();
     setSearchOpen(false);
     screenContent.scrollTop = 0;
     lastScrollTop = 0;
@@ -1632,6 +1993,8 @@ document.querySelectorAll(".bnav-item[data-tab]").forEach((btn) => {
 document.getElementById("brandHome").addEventListener("click", () => {
   state.tab = "home";
   state.category = "all";
+  state.searchResults = null;
+  closeChannelPage();
   resetSearch();
   setSearchOpen(false);
   setActiveNavTab("home");
@@ -1708,16 +2071,7 @@ clearSearchBtn.addEventListener("click", () => {
 // Category chips
 document.querySelectorAll(".chip[data-category]").forEach((chip) => {
   chip.addEventListener("click", () => {
-    document.querySelectorAll(".chip[data-category]").forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
-    state.category = chip.dataset.category;
-    if (state.category === "all") chipsBar.scrollLeft = 0;
-    screenContent.scrollTop = 0;
-    if (IS_ANDROID) {
-      fetchAndroidFeed(state.category);
-    } else {
-      renderHomeTab();
-    }
+    selectHomeCategory(chip.dataset.category, { swipeDir: 0, useCache: true });
   });
 });
 
@@ -1762,6 +2116,35 @@ document.getElementById("phoneFrame").addEventListener("click", (e) => {
     return;
   }
 
+  const avatarEl = e.target.closest(".yt-avatar");
+  if (avatarEl && !avatarEl.closest("#channelOverlay")) {
+    e.stopPropagation();
+    const card = avatarEl.closest(".yt-video-card");
+    const vid = card ? findVideoById(card.dataset.videoId) : null;
+    const channelInfo = vid || {
+      channel: avatarEl.dataset.channelName || "",
+      channelUrl: avatarEl.dataset.channelUrl || "",
+      avatarUrl: avatarEl.dataset.channelAvatarUrl || "",
+      avatarColor: avatarEl.dataset.channelColor || "#cc2222",
+      avatar: avatarEl.dataset.fallbackInitials || "YT",
+      subs: ""
+    };
+    if (!watchSheet.classList.contains("hidden")) {
+      minimizeWatch();
+    }
+    openChannelPage(channelInfo);
+    return;
+  }
+
+  const watchChannelLeft = e.target.closest(".watch-channel-left");
+  if (watchChannelLeft && state.activeVideo) {
+    e.stopPropagation();
+    const targetVideo = { ...state.activeVideo };
+    minimizeWatch();
+    openChannelPage(targetVideo);
+    return;
+  }
+
   const card = e.target.closest(".yt-video-card");
   if (card) {
     openWatch(card.dataset.videoId);
@@ -1801,15 +2184,16 @@ function getMiniBounds() {
   const safeBottom = parseFloat(cs.getPropertyValue("--safe-bottom")) || 0;
 
   const isSearchOpen = phoneFrame.classList.contains("search-open");
+  const isChannelOpen = phoneFrame.classList.contains("channel-open");
   const isChromeHidden = phoneFrame.classList.contains("chrome-hidden");
   const topGlassBar = document.getElementById("topGlassBar");
-  const topBarReserve = isSearchOpen
+  const topBarReserve = isSearchOpen || isChannelOpen
     ? safeTop + 48
     : isChromeHidden
       ? safeTop
       : (topGlassBar ? topGlassBar.offsetHeight : safeTop + 88);
 
-  const dockReserve = isSearchOpen || isChromeHidden ? 0 : 48;
+  const dockReserve = isSearchOpen || isChannelOpen || isChromeHidden ? 0 : 48;
   const keyboardOpen = window.innerHeight - vvH > 120;
   const effectiveBottomSafe = keyboardOpen ? 0 : safeBottom;
 
@@ -2100,6 +2484,7 @@ document.getElementById("watchSubBtn").addEventListener("click", () => {
   }
   persistState();
   updateWatchButtons();
+  syncChannelSubBtn();
 });
 
 document.getElementById("saveBtn").addEventListener("click", () => {
@@ -2178,6 +2563,19 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
   showToast(isNowFull ? "Đã xoay ngang toàn màn hình" : "Đã thoát toàn màn hình");
 });
 
+// Cờ khóa trục vuốt chung giữa Pull-to-Refresh ("y") và vuốt chuyển chủ đề ("x")
+let homeGestureAxis = null;
+let suppressHomeClick = false;
+
+function canSwipeHomeCategory() {
+  return (
+    state.tab === "home" &&
+    !channelState.open &&
+    watchSheet.classList.contains("hidden") &&
+    searchOverlay.classList.contains("hidden")
+  );
+}
+
 // ==========================================================================
 // Kéo kịch phía trên để tải lại trang (Pull-to-Refresh)
 // ==========================================================================
@@ -2189,6 +2587,7 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
   const THRESHOLD = 64;
   const MAX_PULL = 104;
   let startY = 0;
+  let startX = 0;
   let pulling = false;
   let pullDist = 0;
   let refreshing = false;
@@ -2208,7 +2607,7 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
         if (state.searchResults && searchInput.value.trim()) {
           await Promise.all([runAndroidSearch(searchInput.value.trim(), true), minDelay]);
         } else {
-          await Promise.all([fetchAndroidFeed(state.category, true), minDelay]);
+          await Promise.all([fetchAndroidFeed(state.category, true, false), minDelay]);
         }
       } else {
         render();
@@ -2248,8 +2647,10 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
     "touchstart",
     (e) => {
       if (refreshing || e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      homeGestureAxis = null;
       if (screenContent.scrollTop <= 0) {
-        startY = e.touches[0].clientY;
         pulling = true;
         pullDist = 0;
       } else {
@@ -2263,14 +2664,29 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
     "touchmove",
     (e) => {
       if (!pulling || refreshing || e.touches.length !== 1) return;
+      if (homeGestureAxis === "x") {
+        pulling = false;
+        pullDist = 0;
+        resetPullUI();
+        return;
+      }
       if (screenContent.scrollTop > 0) {
         pulling = false;
         pullDist = 0;
         resetPullUI();
         return;
       }
+      const dx = e.touches[0].clientX - startX;
       const dy = e.touches[0].clientY - startY;
-      if (dy > 6) {
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        homeGestureAxis = "x";
+        pulling = false;
+        pullDist = 0;
+        resetPullUI();
+        return;
+      }
+      if (dy > 6 && homeGestureAxis !== "x") {
+        homeGestureAxis = "y";
         pullDist = dy * 0.6;
         updatePullUI(pullDist);
         if (e.cancelable) e.preventDefault();
@@ -2299,21 +2715,37 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
 
   // Hỗ trợ kéo xuống bằng chuột trên bản xem trước web desktop
   let mouseDragging = false;
-  let suppressNextClick = false;
   screenContent.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || refreshing || screenContent.scrollTop > 0) return;
+    startX = e.clientX;
     startY = e.clientY;
+    homeGestureAxis = null;
     mouseDragging = true;
     pulling = true;
     pullDist = 0;
   });
   window.addEventListener("mousemove", (e) => {
     if (!mouseDragging || !pulling || refreshing) return;
+    if (homeGestureAxis === "x") {
+      pulling = false;
+      pullDist = 0;
+      resetPullUI();
+      return;
+    }
+    const dx = e.clientX - startX;
     const dy = e.clientY - startY;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      homeGestureAxis = "x";
+      pulling = false;
+      pullDist = 0;
+      resetPullUI();
+      return;
+    }
     if (dy > 10) {
+      homeGestureAxis = "y";
       pullDist = dy * 0.6;
       updatePullUI(pullDist);
-      suppressNextClick = true;
+      suppressHomeClick = true;
     } else {
       pullDist = 0;
       resetPullUI();
@@ -2323,23 +2755,161 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
     if (!mouseDragging) return;
     mouseDragging = false;
     finishPull();
-    if (suppressNextClick) {
+    if (suppressHomeClick) {
       setTimeout(() => {
-        suppressNextClick = false;
+        suppressHomeClick = false;
       }, 60);
     }
   });
   screenContent.addEventListener(
     "click",
     (e) => {
-      if (suppressNextClick) {
+      if (suppressHomeClick) {
         e.preventDefault();
         e.stopPropagation();
-        suppressNextClick = false;
+        suppressHomeClick = false;
       }
     },
     true
   );
+})();
+
+// ==========================================================================
+// Vuốt trái / phải trên Trang chủ để chuyển chủ đề (Tất cả, Âm nhạc, Công nghệ...)
+// ==========================================================================
+(function attachHomeCategorySwipe() {
+  if (!screenContent) return;
+  const EDGE_GUARD_PX = 28;
+  const SWIPE_THRESHOLD_PX = 52;
+  let startX = 0;
+  let startY = 0;
+  let lastDx = 0;
+  let tracking = false;
+  let mouseTracking = false;
+
+  function commitSwipe(dx) {
+    if (Math.abs(dx) < SWIPE_THRESHOLD_PX || !canSwipeHomeCategory()) return;
+    const categories = getHomeCategories();
+    const curIdx = categories.indexOf(state.category);
+    if (curIdx < 0) return;
+    const swipeDir = dx < 0 ? 1 : -1;
+    const nextIdx = curIdx + swipeDir;
+    if (nextIdx < 0 || nextIdx >= categories.length) return;
+    suppressHomeClick = true;
+    setTimeout(() => {
+      suppressHomeClick = false;
+    }, 80);
+    selectHomeCategory(categories[nextIdx], { swipeDir, useCache: true });
+  }
+
+  screenContent.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length !== 1 || !canSwipeHomeCategory()) {
+        tracking = false;
+        return;
+      }
+      const rect = phoneFrame.getBoundingClientRect();
+      const x = e.touches[0].clientX;
+      const localX = x - rect.left;
+      if (localX < EDGE_GUARD_PX || localX > rect.width - EDGE_GUARD_PX) {
+        tracking = false;
+        return;
+      }
+      startX = x;
+      startY = e.touches[0].clientY;
+      lastDx = 0;
+      tracking = true;
+      homeGestureAxis = null;
+    },
+    { passive: true }
+  );
+
+  screenContent.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!tracking || e.touches.length !== 1) return;
+      if (!canSwipeHomeCategory() || homeGestureAxis === "y") {
+        tracking = false;
+        return;
+      }
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+      lastDx = dx;
+      if (homeGestureAxis !== "x") {
+        if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+          homeGestureAxis = "y";
+          tracking = false;
+          return;
+        }
+        if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          homeGestureAxis = "x";
+        }
+      }
+      if (homeGestureAxis === "x" && e.cancelable) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  function finishTouchSwipe() {
+    if (!tracking) return;
+    const shouldCommit = homeGestureAxis === "x";
+    const dx = lastDx;
+    tracking = false;
+    lastDx = 0;
+    homeGestureAxis = null;
+    if (shouldCommit) commitSwipe(dx);
+  }
+
+  screenContent.addEventListener("touchend", finishTouchSwipe, { passive: true });
+  screenContent.addEventListener("touchcancel", () => {
+    tracking = false;
+    lastDx = 0;
+    homeGestureAxis = null;
+  }, { passive: true });
+
+  // Hỗ trợ kéo ngang bằng chuột trên bản xem trước web desktop
+  screenContent.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !canSwipeHomeCategory()) return;
+    startX = e.clientX;
+    startY = e.clientY;
+    lastDx = 0;
+    mouseTracking = true;
+    homeGestureAxis = null;
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!mouseTracking) return;
+    if (!canSwipeHomeCategory() || homeGestureAxis === "y") {
+      mouseTracking = false;
+      return;
+    }
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    lastDx = dx;
+    if (homeGestureAxis !== "x") {
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+        homeGestureAxis = "y";
+        mouseTracking = false;
+        return;
+      }
+      if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        homeGestureAxis = "x";
+      }
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!mouseTracking) return;
+    const shouldCommit = homeGestureAxis === "x";
+    const dx = lastDx;
+    mouseTracking = false;
+    lastDx = 0;
+    homeGestureAxis = null;
+    if (shouldCommit) commitSwipe(dx);
+  });
 })();
 
 // Vuốt xuống trực tiếp trên khung video để thu nhỏ mượt về Miniplayer kiểu iOS
@@ -2467,6 +3037,10 @@ document.getElementById("phoneFrame").addEventListener(
       img.remove();
       return;
     }
+    if (img instanceof HTMLImageElement && img.classList.contains("channel-banner-img")) {
+      img.parentElement?.remove();
+      return;
+    }
     if (img instanceof HTMLImageElement && img.id === "playerPosterImg") {
       if (advanceThumbFallback(img)) return;
       img.style.display = "none";
@@ -2516,6 +3090,10 @@ window.handleAndroidBack = function () {
     setSearchOpen(false);
     resetSearch();
     render();
+    return true;
+  }
+  if (channelState.open && channelOverlay && !channelOverlay.classList.contains("hidden")) {
+    closeChannelPage();
     return true;
   }
   if (state.tab !== "home") {

@@ -251,9 +251,17 @@ body {
   will-change: auto;
 }
 
-[data-platform="android"] .search-overlay {
+[data-platform="android"] .search-overlay,
+[data-platform="android"] .channel-overlay {
   padding-top: var(--safe-top);
   background: var(--bg);
+}
+
+[data-platform="android"] .channel-header {
+  background-image: none;
+  background-color: var(--bg-accent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 [data-platform="android"] .screen-content {
@@ -293,6 +301,7 @@ body {
 [data-platform="android"][data-native-video="open"] .top-glass-bar,
 [data-platform="android"][data-native-video="open"] .bottom-dock,
 [data-platform="android"][data-native-video="open"] .screen-content,
+[data-platform="android"][data-native-video="open"] .channel-overlay,
 [data-platform="android"][data-native-video="open"] .ambient-glow,
 [data-platform="android"][data-native-video="open"] .ptr-indicator {
   visibility: hidden !important;
@@ -353,7 +362,8 @@ body {
 [data-platform="android"][data-native-video="full"] .ambient-glow,
 [data-platform="android"][data-native-video="full"] .top-glass-bar,
 [data-platform="android"][data-native-video="full"] .bottom-dock,
-[data-platform="android"][data-native-video="full"] .screen-content {
+[data-platform="android"][data-native-video="full"] .screen-content,
+[data-platform="android"][data-native-video="full"] .channel-overlay {
   display: none !important;
 }
 
@@ -497,6 +507,36 @@ body {
   animation: tabReveal 0.26s var(--spring);
 }
 
+#tabContent.cat-slide-left {
+  animation: catSlideFromRight 0.22s var(--spring);
+}
+
+#tabContent.cat-slide-right {
+  animation: catSlideFromLeft 0.22s var(--spring);
+}
+
+@keyframes catSlideFromRight {
+  from {
+    opacity: 0.55;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes catSlideFromLeft {
+  from {
+    opacity: 0.55;
+    transform: translate3d(-20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes tabReveal {
   from {
     opacity: 0.45;
@@ -612,6 +652,184 @@ body {
 .phone-frame.search-open .top-glass-bar {
   opacity: 0;
   pointer-events: none;
+}
+
+/* ========== TRANG KÊNH YOUTUBE (NẰM DƯỚI MINIPLAYER z-index: 35) ========== */
+.channel-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  animation: channelIn 0.22s var(--spring);
+}
+
+.phone-frame.channel-open .top-glass-bar,
+.phone-frame.channel-open .bottom-dock,
+.phone-frame.channel-open .ptr-indicator {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes channelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(12%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.channel-header {
+  height: 48px;
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 6px;
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.channel-header-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.channel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(28px + var(--safe-bottom));
+  scrollbar-width: none;
+}
+
+.channel-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.channel-banner-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 4.6;
+  max-height: 112px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.channel-banner-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.channel-profile {
+  padding: 14px var(--content-inset) 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.channel-profile-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.channel-avatar-xl {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: #fff;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.channel-profile-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.channel-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.channel-name-text {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-verified {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+}
+
+.channel-meta {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.channel-desc {
+  margin-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.channel-sub-btn {
+  margin-top: 12px;
+  width: 100%;
+  padding: 10px 16px;
+  font-size: 13.5px;
+}
+
+.channel-section-title {
+  padding: 14px var(--content-inset) 10px;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.15px;
+  color: var(--text);
+}
+
+.channel-videos-list {
+  display: flex;
+  flex-direction: column;
 }
 
 @keyframes popIn {
@@ -959,6 +1177,7 @@ body {
   color: #fff;
   overflow: hidden;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
 }
 
 .avatar-img {
@@ -1352,6 +1571,7 @@ body {
 .phone-frame.is-swipe-minimizing .top-glass-bar,
 .phone-frame.is-swipe-minimizing .bottom-dock,
 .phone-frame.is-swipe-minimizing .screen-content,
+.phone-frame.is-swipe-minimizing .channel-overlay,
 .phone-frame.is-swipe-minimizing .ptr-indicator {
   opacity: 0 !important;
   pointer-events: none !important;
@@ -1826,6 +2046,7 @@ body {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  cursor: pointer;
 }
 
 .watch-channel-info {

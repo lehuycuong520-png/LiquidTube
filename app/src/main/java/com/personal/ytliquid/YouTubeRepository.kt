@@ -15,7 +15,9 @@ import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.kiosk.KioskList
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -83,8 +85,27 @@ object YouTubeRepository {
         val seenIds: MutableSet<String> = HashSet()
     )
 
+    private data class CachedCategory(
+        val items: JSONArray,
+        val hasMore: Boolean,
+        val cursor: FeedCursor
+    )
+
     private val feedLock = Any()
     private var activeCursor: FeedCursor? = null
+    private val categoryFeedCache = HashMap<String, CachedCategory>()
+
+    private data class ChannelCursor(
+        val url: String,
+        val name: String,
+        val avatarUrl: String,
+        val tab: ListLinkHandler?,
+        var nextPage: Page?,
+        val seenIds: MutableSet<String> = HashSet()
+    )
+
+    private val channelLock = Any()
+    private var channelCursor: ChannelCursor? = null
 
     private val VN_PODCAST_QUERIES = listOf(
         "podcast tiếng việt mới nhất",
@@ -380,17 +401,26 @@ object YouTubeRepository {
         }
     }
 
-    private fun streamItemToJson(item: StreamInfoItem, category: String = "all"): JSONObject {
+    private fun streamItemToJson(
+        item: StreamInfoItem,
+        category: String = "all",
+        overrideAvatarUrl: String = "",
+        overrideChannel: String = "",
+        overrideChannelUrl: String = ""
+    ): JSONObject {
         val ytId = extractVideoId(item.url)
         val isLive = item.streamType == StreamType.LIVE_STREAM || item.streamType == StreamType.AUDIO_LIVE_STREAM
-        val uploader = item.uploaderName ?: "YouTube"
+        val uploader = overrideChannel.ifBlank { item.uploaderName ?: "YouTube" }
+        val uploaderUrl = overrideChannelUrl.ifBlank { item.uploaderUrl ?: "" }
         val thumb = pickBestImageUrl(item.thumbnails)
             .ifBlank { "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" }
-        val uploaderAvatar = resolveCachedAvatar(
-            item.uploaderUrl,
-            uploader,
-            pickBestImageUrl(item.uploaderAvatars)
-        )
+        val uploaderAvatar = overrideAvatarUrl.ifBlank {
+            resolveCachedAvatar(
+                uploaderUrl,
+                uploader,
+                pickBestImageUrl(item.uploaderAvatars)
+            )
+        }
         val views = when {
             isLive && item.viewCount >= 0 -> "${formatCount(item.viewCount)} đang xem"
             item.viewCount >= 0 -> "${formatCount(item.viewCount)} lượt xem"
@@ -403,7 +433,7 @@ object YouTubeRepository {
             put("url", item.url)
             put("title", item.name ?: "")
             put("channel", uploader)
-            put("channelUrl", item.uploaderUrl ?: "")
+            put("channelUrl", uploaderUrl)
             put("avatar", initialsFor(uploader))
             put("avatarUrl", uploaderAvatar)
             put("avatarColor", avatarColorFor(uploader))
@@ -461,6 +491,21 @@ object YouTubeRepository {
         } catch (_: Exception) {
             emptyList<StreamInfoItem>() to null
         }
+    }
+
+    suspend fun loadCategoryCached(category: String): JSONObject {
+        synchronized(feedLock) {
+            val cached = categoryFeedCache[category]
+            if (cached != null && cached.items.length() > 0) {
+                activeCursor = cached.cursor.copy(seenIds = cached.cursor.seenIds.toMutableSet())
+                return JSONObject()
+                    .put("ok", true)
+                    .put("items", cached.items)
+                    .put("hasMore", cached.hasMore)
+                    .put("fromCache", true)
+            }
+        }
+        return loadCategory(category)
     }
 
     suspend fun loadCategory(category: String): JSONObject = withContext(Dispatchers.IO) {
@@ -585,7 +630,16 @@ object YouTubeRepository {
                 }
             }
             val hasMore = synchronized(feedLock) {
-                (activeCursor?.seenIds?.size ?: 0) < MAX_FEED_ITEMS
+                val cur = activeCursor
+                val more = (cur?.seenIds?.size ?: 0) < MAX_FEED_ITEMS
+                if (cur != null && cur.mode == "category" && result.length() > 0) {
+                    categoryFeedCache[category] = CachedCategory(
+                        items = result,
+                        hasMore = more,
+                        cursor = cur.copy(seenIds = cur.seenIds.toMutableSet())
+                    )
+                }
+                more
             }
             val payload = JSONObject().put("ok", true).put("items", result).put("hasMore", hasMore)
             if (category == "all" && result.length() > 0) {
@@ -675,6 +729,9 @@ object YouTubeRepository {
         val result = JSONArray()
         collected.forEach { result.put(streamItemToJson(it, categoryTag)) }
 
+        val hasMore = snapshot.seenIds.size < MAX_FEED_ITEMS && (
+            curNextPage != null || snapshot.mode == "category"
+        )
         synchronized(feedLock) {
             activeCursor?.let { live ->
                 if (live.mode == snapshot.mode && live.key == snapshot.key) {
@@ -682,14 +739,169 @@ object YouTubeRepository {
                     live.nextPage = curNextPage
                     live.topicIdx = curTopicIdx
                     live.seenIds.addAll(snapshot.seenIds)
+                    if (live.mode == "category") {
+                        val existing = categoryFeedCache[live.key]?.items
+                        val merged = JSONArray()
+                        if (existing != null) {
+                            for (i in 0 until existing.length()) merged.put(existing.get(i))
+                        }
+                        for (i in 0 until result.length()) merged.put(result.get(i))
+                        categoryFeedCache[live.key] = CachedCategory(
+                            items = merged,
+                            hasMore = hasMore,
+                            cursor = live.copy(seenIds = live.seenIds.toMutableSet())
+                        )
+                    }
                 }
             }
         }
-
-        val hasMore = snapshot.seenIds.size < MAX_FEED_ITEMS && (
-            curNextPage != null || snapshot.mode == "category"
-        )
         JSONObject().put("ok", true).put("items", result).put("hasMore", hasMore)
+    }
+
+    private fun pickPreferredChannelTab(tabs: List<ListLinkHandler>): ListLinkHandler? {
+        val preferredOrder = listOf(
+            ChannelTabs.VIDEOS,
+            ChannelTabs.LIVESTREAMS,
+            ChannelTabs.SHORTS,
+            ChannelTabs.PODCASTS
+        )
+        for (filter in preferredOrder) {
+            tabs.firstOrNull { it.contentFilters.contains(filter) }?.let { return it }
+        }
+        return null
+    }
+
+    suspend fun loadChannel(channelUrl: String): JSONObject = withContext(Dispatchers.IO) {
+        ensureInit()
+        val targetUrl = channelUrl.trim()
+        if (targetUrl.isEmpty() || !targetUrl.startsWith("http")) {
+            return@withContext JSONObject().put("ok", false).put("error", "Không có đường dẫn kênh hợp lệ")
+        }
+        try {
+            val chEx = ServiceList.YouTube.getChannelExtractor(targetUrl)
+            chEx.fetchPage()
+
+            val canonicalUrl = chEx.url?.takeIf { it.isNotBlank() } ?: targetUrl
+            val chName = chEx.name?.takeIf { it.isNotBlank() } ?: "Kênh YouTube"
+            val avatarUrl = resolveCachedAvatar(canonicalUrl, chName, pickBestImageUrl(chEx.avatars))
+            if (avatarUrl.isNotBlank()) {
+                channelAvatarCache[targetUrl] = avatarUrl
+                savePersistedAvatars()
+            }
+            val bannerUrl = pickBestImageUrl(chEx.banners)
+            val subsText = if (chEx.subscriberCount >= 0) "${formatCount(chEx.subscriberCount)} người đăng ký" else ""
+            val verified = chEx.isVerified
+            val description = chEx.description?.trim().orEmpty().take(360)
+
+            val selectedTab = pickPreferredChannelTab(chEx.tabs)
+            val itemsJson = JSONArray()
+            val seenIds = HashSet<String>()
+            var nextPg: Page? = null
+
+            if (selectedTab != null) {
+                try {
+                    val tabEx = ServiceList.YouTube.getChannelTabExtractor(selectedTab)
+                    tabEx.fetchPage()
+                    val page = tabEx.initialPage
+                    nextPg = page.nextPage
+                    for (item in page.items.filterIsInstance<StreamInfoItem>()) {
+                        val vid = extractVideoId(item.url)
+                        if (seenIds.add(vid)) {
+                            itemsJson.put(
+                                streamItemToJson(
+                                    item = item,
+                                    category = "all",
+                                    overrideAvatarUrl = avatarUrl,
+                                    overrideChannel = chName,
+                                    overrideChannelUrl = canonicalUrl
+                                )
+                            )
+                            if (seenIds.size >= MAX_FEED_ITEMS) break
+                        }
+                    }
+                } catch (_: Exception) {
+                    nextPg = null
+                }
+            }
+
+            synchronized(channelLock) {
+                channelCursor = ChannelCursor(
+                    url = canonicalUrl,
+                    name = chName,
+                    avatarUrl = avatarUrl,
+                    tab = selectedTab,
+                    nextPage = nextPg,
+                    seenIds = seenIds
+                )
+            }
+
+            val channelObj = JSONObject().apply {
+                put("url", canonicalUrl)
+                put("name", chName)
+                put("avatar", initialsFor(chName))
+                put("avatarUrl", avatarUrl)
+                put("avatarColor", avatarColorFor(chName))
+                put("bannerUrl", bannerUrl)
+                put("subs", subsText)
+                put("verified", verified)
+                put("description", description)
+            }
+            val hasMore = nextPg != null && seenIds.size < MAX_FEED_ITEMS
+            JSONObject()
+                .put("ok", true)
+                .put("channel", channelObj)
+                .put("items", itemsJson)
+                .put("hasMore", hasMore)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Không tải được thông tin kênh")
+        }
+    }
+
+    suspend fun loadMoreChannelVideos(): JSONObject = withContext(Dispatchers.IO) {
+        ensureInit()
+        val snapshot = synchronized(channelLock) {
+            channelCursor?.copy(seenIds = channelCursor!!.seenIds.toMutableSet())
+        } ?: return@withContext JSONObject().put("ok", true).put("items", JSONArray()).put("hasMore", false)
+
+        val tab = snapshot.tab
+        val curNext = snapshot.nextPage
+        if (tab == null || curNext == null || snapshot.seenIds.size >= MAX_FEED_ITEMS) {
+            return@withContext JSONObject().put("ok", true).put("items", JSONArray()).put("hasMore", false)
+        }
+
+        return@withContext try {
+            val tabEx = ServiceList.YouTube.getChannelTabExtractor(tab)
+            val page = tabEx.getPage(curNext)
+            val nextPg = page.nextPage
+            val itemsJson = JSONArray()
+            for (item in page.items.filterIsInstance<StreamInfoItem>()) {
+                val vid = extractVideoId(item.url)
+                if (snapshot.seenIds.add(vid)) {
+                    itemsJson.put(
+                        streamItemToJson(
+                            item = item,
+                            category = "all",
+                            overrideAvatarUrl = snapshot.avatarUrl,
+                            overrideChannel = snapshot.name,
+                            overrideChannelUrl = snapshot.url
+                        )
+                    )
+                    if (snapshot.seenIds.size >= MAX_FEED_ITEMS) break
+                }
+            }
+            synchronized(channelLock) {
+                channelCursor?.let { live ->
+                    if (live.url == snapshot.url) {
+                        live.nextPage = nextPg
+                        live.seenIds.addAll(snapshot.seenIds)
+                    }
+                }
+            }
+            val hasMore = nextPg != null && snapshot.seenIds.size < MAX_FEED_ITEMS
+            JSONObject().put("ok", true).put("items", itemsJson).put("hasMore", hasMore)
+        } catch (_: Exception) {
+            JSONObject().put("ok", true).put("items", JSONArray()).put("hasMore", false)
+        }
     }
 
     suspend fun getSearchSuggestions(query: String): JSONObject = withContext(Dispatchers.IO) {
