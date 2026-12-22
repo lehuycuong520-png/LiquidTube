@@ -6,12 +6,14 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -35,6 +37,7 @@ class PlaybackService : MediaSessionService() {
         private set
 
     private var mediaSession: MediaSession? = null
+    private var trackSelector: DefaultTrackSelector? = null
     private var currentBundle: YouTubeRepository.StreamBundle? = null
     private var fallbackStage = 0 // 0=primary(HLS), 1=progressive 720p, 2=muxed/360p
     private var startedWithHls = false
@@ -72,13 +75,23 @@ class PlaybackService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        // Giới hạn tối đa 1080p để HLS adaptive không kéo 2K/4K gây nặng máy & tốn băng thông
-        val trackSelector = DefaultTrackSelector(this).apply {
-            setParameters(buildUponParameters().setMaxVideoSize(1920, 1080))
+        // Mặc định 720p + ưu tiên H.264 (avc1) để phát mượt, mát máy & tránh VP9 gây đứng hình trên Android.
+        // Khi người dùng xoay ngang toàn màn hình và bật 1080p, setMaxVideoHeight(1080) sẽ nâng lên 1920x1080.
+        val selector = DefaultTrackSelector(this).apply {
+            setParameters(
+                buildUponParameters()
+                    .setPreferredVideoMimeTypes(MimeTypes.VIDEO_H264)
+                    .setAllowVideoMixedMimeTypeAdaptiveness(false)
+                    .setMaxVideoSize(1280, 720)
+            )
         }
+        trackSelector = selector
 
-        val exo = ExoPlayer.Builder(this)
-            .setTrackSelector(trackSelector)
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+
+        val exo = ExoPlayer.Builder(this, renderersFactory)
+            .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
@@ -221,6 +234,19 @@ class PlaybackService : MediaSessionService() {
     fun cancelPendingRecovery() {
         reExtractJob?.cancel()
         reExtractJob = null
+    }
+
+    fun setMaxVideoHeight(maxHeight: Int) {
+        val selector = trackSelector ?: return
+        val is1080 = maxHeight >= 1080
+        val targetW = if (is1080) 1920 else 1280
+        val targetH = if (is1080) 1080 else 720
+        selector.setParameters(
+            selector.buildUponParameters()
+                .setPreferredVideoMimeTypes(MimeTypes.VIDEO_H264)
+                .setAllowVideoMixedMimeTypeAdaptiveness(false)
+                .setMaxVideoSize(targetW, targetH)
+        )
     }
 
     fun playBundle(

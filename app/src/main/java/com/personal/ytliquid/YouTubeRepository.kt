@@ -66,8 +66,9 @@ object YouTubeRepository {
     @Volatile
     private var catRefreshIdx = 0
 
-    private val VN_MUSIC_QUERIES = listOf("nhạc việt mới nhất", "nhạc trẻ hot hiện nay", "nhạc ballad việt hay")
-    private val VN_ENT_QUERIES = listOf("giải trí việt nam nổi bật", "vlog việt nam mới nhất", "tin tức giải trí việt nam")
+    private val VN_MUSIC_QUERIES = listOf("MV Vpop mới nhất 2026", "official MV nhạc việt hot 2026", "nhạc trẻ hot hiện nay")
+    private val VN_ENT_QUERIES = listOf("vlog ẩm thực du lịch việt nam mới nhất", "giải trí việt nam nổi bật", "phim hài giải trí việt nam mới nhất")
+    private val VN_NEWS_QUERIES = listOf("tin tức VTV24 mới nhất hôm nay", "chuyển động 24h mới nhất", "điểm tin nóng hôm nay")
     private val VN_TECH_QUERIES = listOf(
         "review điện thoại công nghệ mới nhất",
         "đánh giá smartphone laptop mới nhất",
@@ -91,15 +92,40 @@ object YouTubeRepository {
         "podcast trò chuyện truyền cảm hứng mới nhất"
     )
     private val VN_HOME_INFINITE_QUERIES = listOf(
-        "nhạc trẻ hot hiện nay",
-        "giải trí việt nam nổi bật",
+        "MV Vpop mới nhất 2026",
+        "vlog ẩm thực du lịch việt nam mới nhất",
+        "tin tức VTV24 mới nhất hôm nay",
         "review điện thoại công nghệ mới nhất",
-        "vlog du lịch ẩm thực việt nam mới nhất",
+        "giải trí việt nam nổi bật",
         "podcast tiếng việt mới nhất",
         "gaming việt nam mới nhất",
-        "tin tức công nghệ AI mới nhất",
-        "nhạc ballad việt hay"
+        "official MV nhạc việt hot 2026"
     )
+
+    private fun scoreHomeItem(item: StreamInfoItem): Double {
+        val dateText = item.textualUploadDate.orEmpty().lowercase(Locale.ROOT)
+        val recencyBonus = when {
+            dateText.contains("phút") || dateText.contains("minute") -> 10.0
+            dateText.contains("giờ") || dateText.contains("hour") -> 9.0
+            dateText.contains("ngày") || dateText.contains("day") -> {
+                val n = Regex("\\d+").find(dateText)?.value?.toIntOrNull() ?: 3
+                (8.0 - (n * 0.4)).coerceAtLeast(4.5)
+            }
+            dateText.contains("tuần") || dateText.contains("week") -> 4.0
+            dateText.contains("tháng") || dateText.contains("month") -> {
+                val n = Regex("\\d+").find(dateText)?.value?.toIntOrNull() ?: 3
+                (3.2 - (n * 0.25)).coerceAtLeast(0.8)
+            }
+            dateText.contains("năm") || dateText.contains("year") -> -2.0
+            else -> 1.0
+        }
+        val viewsBonus = if (item.viewCount > 0) {
+            kotlin.math.log10(item.viewCount.toDouble() + 1.0)
+        } else {
+            0.0
+        }
+        return recencyBonus + viewsBonus
+    }
 
     private fun normalizeImageUrl(raw: String?): String {
         val url = raw?.trim().orEmpty()
@@ -448,16 +474,20 @@ object YouTubeRepository {
                 val kioskList = yt.kioskList
                 val buckets = coroutineScope {
                     if (isVN) {
-                        // Tại Việt Nam: 4 kiosk Trending/Music/Podcast/Movies đều lỗi hoặc rỗng
-                        // -> dùng song song trending_gaming + live + nhạc Việt + giải trí Việt (xoay vòng khi tải lại)
+                        // Tại Việt Nam: 4 kiosk Trending/Music/Podcast/Movies đều lỗi hoặc rỗng,
+                        // còn kiosk `live` hay dính livestream tạp ít người xem -> chỉ để `live` ở tab Trực tiếp.
+                        // Trang chủ trộn MV Vpop hot + Giải trí/Ẩm thực + Tin tức VTV24 + Công nghệ/Game (xếp hạng mới & nhiều view).
                         val rIdx = homeRefreshIdx++
                         val musicQ = VN_MUSIC_QUERIES[rIdx % VN_MUSIC_QUERIES.size]
                         val entQ = VN_ENT_QUERIES[rIdx % VN_ENT_QUERIES.size]
+                        val newsQ = VN_NEWS_QUERIES[rIdx % VN_NEWS_QUERIES.size]
+                        val techQ = VN_TECH_QUERIES[rIdx % VN_TECH_QUERIES.size]
                         listOf(
-                            async { fetchKioskItems(kioskList, "trending_gaming", limit = 10) },
-                            async { fetchSearchItems(musicQ, limit = 12) },
-                            async { fetchSearchItems(entQ, limit = 12) },
-                            async { fetchKioskItems(kioskList, "live", limit = 8) }
+                            async { fetchSearchItems(musicQ, limit = 12).sortedByDescending(::scoreHomeItem) },
+                            async { fetchSearchItems(entQ, limit = 12).sortedByDescending(::scoreHomeItem) },
+                            async { fetchSearchItems(newsQ, limit = 10).sortedByDescending(::scoreHomeItem) },
+                            async { fetchSearchItems(techQ, limit = 8).sortedByDescending(::scoreHomeItem) },
+                            async { fetchKioskItems(kioskList, "trending_gaming", limit = 5) }
                         ).awaitAll()
                     } else {
                         val kioskIds = listOf(

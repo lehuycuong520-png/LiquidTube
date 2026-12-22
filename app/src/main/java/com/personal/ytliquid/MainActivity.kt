@@ -11,6 +11,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -76,6 +77,7 @@ class MainActivity : AppCompatActivity() {
     private var isMiniMode = false
     private var isMiniAnimating = false
     private var isExpandAnimating = false
+    private var isEnteringPip = false
     private var transitionSeq = 0
     private var lastTopInsetPx = 0
     private var lastBottomInsetPx = 0
@@ -195,7 +197,7 @@ class MainActivity : AppCompatActivity() {
                     "document.documentElement.style.setProperty('--safe-top','${topDp}px');" +
                     "document.documentElement.style.setProperty('--safe-bottom','${bottomDp}px');"
             )
-            if (isMiniMode) {
+            if (isMiniMode && !isInPictureInPictureMode && !isEnteringPip) {
                 positionMini(animate = true)
             }
             insets
@@ -414,7 +416,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun positionMini(animate: Boolean) {
-        if (!isMiniMode || isMiniAnimating) return
+        if (!isMiniMode || isMiniAnimating || isInPictureInPictureMode || isEnteringPip) return
         val b = computeMiniBounds()
         val targetX = if (miniSideRight) b.rightEdge else b.leftEdge
         val targetY = if (miniSideBottom) b.maxTop else b.minTop
@@ -689,6 +691,7 @@ class MainActivity : AppCompatActivity() {
         if (exo.mediaItemCount == 0) return false
 
         webView.visibility = View.GONE
+        isEnteringPip = true
         transitionSeq++
         isMiniAnimating = false
         isExpandAnimating = false
@@ -723,6 +726,7 @@ class MainActivity : AppCompatActivity() {
             false
         }
         if (!entered) {
+            isEnteringPip = false
             webView.visibility = View.VISIBLE
             if (isMiniMode) enterMiniMode(animate = false) else setLayerOrder(miniOnTop = false)
             if (showErrorToast) {
@@ -751,7 +755,13 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
+            isEnteringPip = false
+            transitionSeq++
+            isMiniAnimating = false
+            isExpandAnimating = false
             webView.visibility = View.GONE
+            miniControlsOverlay.animate().cancel()
+            miniControlsOverlay.alpha = 1f
             miniControlsOverlay.visibility = View.GONE
             applyRoundedOutline(false)
             playerContainer.animate().cancel()
@@ -759,6 +769,7 @@ class MainActivity : AppCompatActivity() {
             playerContainer.translationY = 0f
             playerContainer.scaleX = 1f
             playerContainer.scaleY = 1f
+            resetPivotToCenter()
             val params = playerContainer.layoutParams as FrameLayout.LayoutParams
             params.width = FrameLayout.LayoutParams.MATCH_PARENT
             params.height = FrameLayout.LayoutParams.MATCH_PARENT
@@ -767,8 +778,12 @@ class MainActivity : AppCompatActivity() {
             playerContainer.layoutParams = params
             playerContainer.alpha = 1f
             playerContainer.visibility = View.VISIBLE
+            setLayerOrder(miniOnTop = true)
             playerContainer.requestLayout()
+            playerView.requestLayout()
+            playerContainer.invalidate()
         } else {
+            isEnteringPip = false
             webView.visibility = View.VISIBLE
             // Người dùng vuốt đóng cửa sổ PiP -> Activity không còn STARTED -> tạm dừng video
             if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
@@ -796,6 +811,19 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun isAndroidApp(): Boolean = true
+
+        @JavascriptInterface
+        fun setAppTheme(theme: String) {
+            runOnUiThread {
+                val isLight = theme == "light"
+                val bgColor = Color.parseColor(if (isLight) "#F3F4F8" else "#07080C")
+                rootContainer.setBackgroundColor(bgColor)
+                window.setBackgroundDrawable(ColorDrawable(bgColor))
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                insetsController.isAppearanceLightStatusBars = isLight
+                insetsController.isAppearanceLightNavigationBars = isLight
+            }
+        }
 
         @JavascriptInterface
         fun getCachedHomeFeed(): String {
@@ -961,7 +989,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 webTopChromeDp = topReserveDp
                 webBottomDockDp = bottomReserveDp
-                if (isMiniMode) {
+                if (isMiniMode && !isInPictureInPictureMode && !isEnteringPip) {
                     positionMini(animate = true)
                 }
             }
@@ -1047,6 +1075,13 @@ class MainActivity : AppCompatActivity() {
                 playerView.requestLayout()
                 playerContainer.invalidate()
                 webView.invalidate()
+            }
+        }
+
+        @JavascriptInterface
+        fun setMaxVideoHeight(maxHeight: Int) {
+            runOnUiThread {
+                PlaybackService.currentInstance?.setMaxVideoHeight(maxHeight)
             }
         }
 

@@ -42,6 +42,19 @@ window.onNativeResult = function (reqId, payload) {
 
 let nativeFullscreen = false;
 let currentWatchMode = "none"; // "none" | "open" | "mini" | "full"
+let hd1080Enabled = false;
+
+function setQualityMode(enable1080, notifyNative = true) {
+  hd1080Enabled = !!enable1080;
+  const qBtn = document.getElementById("qualityBtn");
+  if (qBtn) {
+    qBtn.textContent = hd1080Enabled ? "1080p" : "720p";
+    qBtn.classList.toggle("is-1080p", hd1080Enabled);
+  }
+  if (notifyNative && IS_ANDROID && typeof window.AndroidApp?.setMaxVideoHeight === "function") {
+    window.AndroidApp.setMaxVideoHeight(hd1080Enabled ? 1080 : 720);
+  }
+}
 
 function updateMiniChromeState() {
   if (!IS_ANDROID || typeof window.AndroidApp?.updateMiniChrome !== "function") return;
@@ -402,7 +415,7 @@ const state = {
   feedGenSeq: 0,
   searchResults: null,
   relatedVideos: Array.isArray(saved?.relatedVideos)
-    ? saved.relatedVideos.filter((v) => v && typeof v.id === "string" && typeof v.title === "string").slice(0, 20)
+    ? saved.relatedVideos.filter((v) => v && typeof v.id === "string" && typeof v.title === "string").slice(0, 30)
     : [],
   savedIds: new Set(initialSavedIds),
   historyIds: initialHistoryIds,
@@ -426,7 +439,7 @@ function persistState() {
         savedIds: [...state.savedIds],
         historyIds: state.historyIds.slice(0, 30),
         searchHistory: state.searchHistory.slice(0, 15),
-        relatedVideos: state.relatedVideos.slice(0, 20),
+        relatedVideos: state.relatedVideos.slice(0, 30),
         customVideos: state.customVideos.slice(0, 30),
         subscribedChannels: [...state.subscribedChannels]
       })
@@ -485,7 +498,14 @@ function ensureCustomVideo(ytId) {
   return existing;
 }
 
+function syncNativeTheme(theme) {
+  if (IS_ANDROID && typeof window.AndroidApp?.setAppTheme === "function") {
+    window.AndroidApp.setAppTheme(theme === "light" ? "light" : "dark");
+  }
+}
+
 document.documentElement.setAttribute("data-theme", state.theme);
+syncNativeTheme(state.theme);
 
 // DOM elements
 const phoneFrame = document.getElementById("phoneFrame");
@@ -781,6 +801,7 @@ function buildPersonalizedHomeFeed(baseItems) {
   if (!state.relatedVideos.length || state.category !== "all" || state.searchResults) {
     return baseItems;
   }
+  const historySet = new Set(state.historyIds);
   const seen = new Set();
   const baseUnique = [];
   for (const item of baseItems) {
@@ -789,10 +810,13 @@ function buildPersonalizedHomeFeed(baseItems) {
       baseUnique.push(item);
     }
   }
-  const recPool = state.relatedVideos.filter((item) => item && item.id && !seen.has(item.id)).slice(0, 8);
+  // Ưu tiên đề xuất chưa xem từ lịch sử nhiều video gần nhất
+  const recPool = state.relatedVideos
+    .filter((item) => item && item.id && !seen.has(item.id) && !historySet.has(item.id))
+    .slice(0, 12);
   if (!recPool.length) return baseUnique;
 
-  // Xen kẽ đề xuất cá nhân từ lịch sử đã xem cùng bảng xếp hạng Thịnh hành
+  // Xen kẽ đề xuất cá nhân cùng bảng xếp hạng Trang chủ
   const mixed = [];
   let rIdx = 0;
   let bIdx = 0;
@@ -975,6 +999,7 @@ function renderLibraryTab() {
   document.getElementById("toggleThemeBtn").addEventListener("click", () => {
     state.theme = state.theme === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", state.theme);
+    syncNativeTheme(state.theme);
     persistState();
     renderLibraryTab();
   });
@@ -1026,6 +1051,7 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
   miniPlayer.classList.remove("is-hiding");
   playerEl.classList.remove("is-css-fullscreen", "fs-exiting");
   document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
+  setQualityMode(false);
 
   // Nếu dán link YouTube thật -> tạo/tìm bản ghi customVideos để lưu lịch sử, Like, Save
   let v = null;
@@ -1114,7 +1140,20 @@ function openWatch(videoId, externalYtId = null, fromMini = false) {
       updateWatchButtons();
 
       if (Array.isArray(detail.related)) {
-        state.relatedVideos = detail.related.slice(0, 20);
+        // Gộp đề xuất từ nhiều video gần nhất thay vì ghi đè sạch để Trang chủ nhớ gu người xem
+        const historySet = new Set(state.historyIds);
+        const freshPool = detail.related.slice(0, 8);
+        const combined = [...freshPool, ...state.relatedVideos];
+        const deduped = [];
+        const seenRel = new Set();
+        for (const item of combined) {
+          if (item && item.id && !seenRel.has(item.id) && !historySet.has(item.id)) {
+            seenRel.add(item.id);
+            deduped.push(item);
+            if (deduped.length >= 30) break;
+          }
+        }
+        state.relatedVideos = deduped;
         persistState();
         document.getElementById("upnextList").innerHTML = detail.related.map(renderVideoCard).join("");
         requestMissingChannelAvatars(detail.related);
@@ -1229,6 +1268,7 @@ function closeWatch(instant = false) {
   const playerEl = document.getElementById("watchPlayer");
   playerEl.classList.remove("is-css-fullscreen", "fs-exiting");
   document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
+  setQualityMode(false);
   clearWatchTransitionClasses();
   clearTimeout(miniCloseTimer);
 
@@ -1270,6 +1310,7 @@ function minimizeWatch() {
   const playerEl = document.getElementById("watchPlayer");
   playerEl.classList.remove("is-css-fullscreen", "fs-exiting");
   document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
+  setQualityMode(false);
   hidePlayerPoster(false);
   embedContainer.innerHTML = "";
   embedContainer.classList.add("hidden");
@@ -1733,6 +1774,8 @@ document.getElementById("closeWatchBtn").addEventListener("click", (e) => {
   const playerEl = document.getElementById("watchPlayer");
   if (playerEl.classList.contains("is-css-fullscreen")) {
     playerEl.classList.remove("is-css-fullscreen");
+    document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
+    setQualityMode(false);
     showToast("Đã thoát toàn màn hình");
     return;
   }
@@ -2103,12 +2146,21 @@ document.getElementById("shareBtn").addEventListener("click", async () => {
   showToast(`Liên kết: ${url.slice(0, 32)}...`);
 });
 
+document.getElementById("qualityBtn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const next1080 = !hd1080Enabled;
+  setQualityMode(next1080);
+  showToast(next1080 ? "Đã nâng chất lượng tối đa: 1080p" : "Đã chuyển về chất lượng mặc định: 720p");
+  resetControlsAutoHide();
+});
+
 document.getElementById("fullscreenBtn").addEventListener("click", () => {
   const fsBtn = document.getElementById("fullscreenBtn");
   if (IS_ANDROID) {
     nativeFullscreen = !nativeFullscreen;
     currentWatchMode = nativeFullscreen ? "full" : "open";
     fsBtn.innerHTML = nativeFullscreen ? COLLAPSE_SVG : EXPAND_SVG;
+    if (!nativeFullscreen) setQualityMode(false);
     window.AndroidApp.setOrientationLandscape(nativeFullscreen);
     setTimeout(syncNativePlayerRect, 120);
     return;
@@ -2116,6 +2168,7 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
   const target = document.getElementById("watchPlayer");
   const isNowFull = target.classList.toggle("is-css-fullscreen");
   if (!isNowFull) {
+    setQualityMode(false);
     target.classList.add("fs-exiting");
     setTimeout(() => target.classList.remove("fs-exiting"), 360);
   } else {
@@ -2444,6 +2497,7 @@ window.handleAndroidBack = function () {
       nativeFullscreen = false;
       currentWatchMode = "open";
       document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
+      setQualityMode(false);
       window.AndroidApp.setOrientationLandscape(false);
       setTimeout(syncNativePlayerRect, 80);
       return true;
@@ -2451,6 +2505,7 @@ window.handleAndroidBack = function () {
     if (playerEl.classList.contains("is-css-fullscreen")) {
       playerEl.classList.remove("is-css-fullscreen");
       document.getElementById("fullscreenBtn").innerHTML = EXPAND_SVG;
+      setQualityMode(false);
       showToast("Đã thoát toàn màn hình");
       return true;
     }

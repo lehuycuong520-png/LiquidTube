@@ -368,11 +368,17 @@ body {
 }
 
 [data-platform="android"][data-native-video="full"] .player-top-controls {
+  display: flex;
+  justify-content: flex-end;
+}
+
+[data-platform="android"][data-native-video="full"] #closeWatchBtn {
   display: none;
 }
 
 [data-platform="android"][data-native-video="full"] .watch-player {
-  justify-content: flex-end;
+  justify-content: space-between;
+  padding: 14px 20px;
 }
 
 .loading-state {
@@ -1442,7 +1448,7 @@ body {
   transform: translate(-50%, -50%) rotate(90deg);
   z-index: 9999;
   aspect-ratio: auto;
-  justify-content: flex-end;
+  justify-content: space-between;
   padding: 14px 18px;
   animation: fsEnter 0.38s var(--spring-fluid);
 }
@@ -1474,6 +1480,11 @@ body {
 }
 
 .watch-player.is-css-fullscreen .player-top-controls {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.watch-player.is-css-fullscreen #closeWatchBtn {
   display: none;
 }
 
@@ -1663,6 +1674,38 @@ body {
   line-height: 0;
   filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.75));
   transition: transform 0.16s var(--spring-bounce);
+}
+
+/* Nút nâng 1080p: chỉ hiển thị ở góc trên bên phải khi xem xoay ngang toàn màn hình */
+.player-quality-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: rgba(0, 0, 0, 0.56);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  transition: transform 0.16s var(--spring-bounce), background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.player-quality-btn:active {
+  transform: scale(0.92);
+}
+
+.player-quality-btn.is-1080p {
+  background: rgba(255, 45, 32, 0.88);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.watch-player.is-css-fullscreen .player-quality-btn,
+[data-platform="android"][data-native-video="full"] .player-quality-btn {
+  display: inline-flex;
 }
 
 .player-time {
