@@ -1450,7 +1450,7 @@ function minimizeWatch() {
   watchTransitionTimer = setTimeout(() => {
     watchSheet.classList.add("hidden");
     clearWatchTransitionClasses();
-  }, 410);
+  }, 520);
 
   render();
 }
@@ -2918,6 +2918,7 @@ function canSwipeHomeCategory() {
   if (!playerEl) return;
   let startY = 0;
   let startX = 0;
+  let tracking = false;
   let dragging = false;
   let dragDy = 0;
   let snapRestoreTimer = null;
@@ -2925,14 +2926,21 @@ function canSwipeHomeCategory() {
   playerEl.addEventListener(
     "touchstart",
     (e) => {
-      if (e.touches.length !== 1) return;
-      if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) return;
-      if (e.target.closest("#playerScrubber")) return;
-      clearTimeout(snapRestoreTimer);
-      startY = e.touches[0].clientY;
-      startX = e.touches[0].clientX;
+      tracking = false;
       dragging = false;
       dragDy = 0;
+      if (e.touches.length !== 1) return;
+      if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) return;
+      if (playerScrubber.classList.contains("is-scrubbing")) return;
+      if (e.target.closest("#playerScrubber, button")) return;
+      const touchY = e.touches[0].clientY;
+      const rect = playerEl.getBoundingClientRect();
+      // Chừa vùng đệm 44px sát mép dưới dành riêng cho thanh tua video
+      if (rect.bottom - touchY <= 44) return;
+      clearTimeout(snapRestoreTimer);
+      startY = touchY;
+      startX = e.touches[0].clientX;
+      tracking = true;
     },
     { passive: true }
   );
@@ -2940,19 +2948,34 @@ function canSwipeHomeCategory() {
   playerEl.addEventListener(
     "touchmove",
     (e) => {
-      if (e.touches.length !== 1) return;
-      if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) return;
+      if (!tracking || e.touches.length !== 1) return;
+      if (playerEl.classList.contains("is-css-fullscreen") || nativeFullscreen) {
+        tracking = false;
+        return;
+      }
+      if (playerScrubber.classList.contains("is-scrubbing")) {
+        tracking = false;
+        dragging = false;
+        return;
+      }
       const dy = e.touches[0].clientY - startY;
       const dx = Math.abs(e.touches[0].clientX - startX);
-      if (!dragging && dy > 14 && dy > dx * 1.1) {
-        dragging = true;
-        clearTimeout(snapRestoreTimer);
-        phoneFrame.classList.add("is-swipe-minimizing");
-        watchSheet.classList.add("is-dragging");
-        // Trên Android, PlayerView native không co theo CSS -> tạm ẩn và hiện ảnh bìa sạch (không vòng xoay)
-        if (IS_ANDROID && state.activeVideo) {
-          showPlayerPoster(state.activeVideo, false);
-          window.AndroidApp.setPlayerRect(0, 0, 0, 0, false, false);
+      if (!dragging) {
+        // Nếu người dùng đang kéo ngang -> hủy theo dõi vuốt thu nhỏ
+        if (dx > 14 && dx >= dy) {
+          tracking = false;
+          return;
+        }
+        if (dy > 28 && dy > dx * 1.6) {
+          dragging = true;
+          clearTimeout(snapRestoreTimer);
+          phoneFrame.classList.add("is-swipe-minimizing");
+          watchSheet.classList.add("is-dragging");
+          // Trên Android, PlayerView native không co theo CSS -> tạm ẩn và hiện ảnh bìa sạch (không vòng xoay)
+          if (IS_ANDROID && state.activeVideo) {
+            showPlayerPoster(state.activeVideo, false);
+            window.AndroidApp.setPlayerRect(0, 0, 0, 0, false, false);
+          }
         }
       }
       if (dragging && dy > 0) {
@@ -2973,9 +2996,10 @@ function canSwipeHomeCategory() {
   );
 
   function finishDrag() {
+    tracking = false;
     if (!dragging) return;
     dragging = false;
-    if (dragDy > 82) {
+    if (dragDy > 115) {
       phoneFrame.classList.remove("is-swipe-minimizing");
       minimizeWatch();
     } else {

@@ -1534,7 +1534,7 @@ body {
 
 .watch-sheet.from-mini {
   transform-origin: 85% 86%;
-  animation: sheetFromMini 0.40s var(--spring-fluid);
+  animation: sheetFromMini 0.46s var(--spring-fluid);
 }
 
 .watch-sheet.is-minimizing {
@@ -1543,7 +1543,7 @@ body {
   transform: translate3d(24%, 34%, 0) scale(0.36) !important;
   opacity: 0 !important;
   pointer-events: none;
-  transition: transform 0.40s var(--spring-fluid), opacity 0.28s ease;
+  transition: transform 0.50s var(--spring-fluid), opacity 0.36s ease;
 }
 
 .watch-sheet.is-closing {
@@ -1947,8 +1947,8 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 22px;
-  padding-top: 18px;
+  height: 32px;
+  padding-top: 28px;
   background: transparent;
   cursor: pointer;
   touch-action: none;
@@ -2180,7 +2180,7 @@ body {
   -webkit-user-select: none;
   will-change: transform, opacity;
   transform-origin: center center;
-  animation: miniPopIn 0.34s var(--spring-fluid);
+  animation: miniPopIn 0.42s var(--spring-fluid);
   transition: transform 0.38s var(--spring-fluid), opacity 0.26s ease, box-shadow 0.24s ease;
 }
 

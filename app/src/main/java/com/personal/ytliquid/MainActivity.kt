@@ -89,7 +89,7 @@ class MainActivity : AppCompatActivity() {
     private var lastMiniTargetX = Float.NaN
     private var lastMiniTargetY = Float.NaN
     private val miniSpringInterpolator = PathInterpolator(0.28f, 0.9f, 0.2f, 1f)
-    private val flipInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val flipInterpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
     private var loadJob: Job? = null
     private var loadMoreJob: Job? = null
     private var channelJob: Job? = null
@@ -474,7 +474,8 @@ class MainActivity : AppCompatActivity() {
         val normalH = (screenW * 9f / 16f).toInt().coerceAtLeast(1)
         val targetX = if (miniSideRight) b.rightEdge else b.leftEdge
         val targetY = if (miniSideBottom) b.maxTop else b.minTop
-        val canAnimate = animate && !wasMini && playerContainer.visibility == View.VISIBLE && screenW > b.miniW * 1.2f
+        val hasActiveMedia = playerContainer.visibility == View.VISIBLE || (exo != null && exo.mediaItemCount > 0)
+        val canAnimate = animate && !wasMini && hasActiveMedia && screenW > b.miniW * 1.2f
 
         playerContainer.animate().cancel()
         miniControlsOverlay.animate().cancel()
@@ -502,8 +503,8 @@ class MainActivity : AppCompatActivity() {
             miniControlsOverlay.visibility = View.VISIBLE
             miniControlsOverlay.animate()
                 .alpha(1f)
-                .setStartDelay(120L)
-                .setDuration(220L)
+                .setStartDelay(220L)
+                .setDuration(260L)
                 .start()
 
             val miniScale = b.miniW / screenW
@@ -512,7 +513,7 @@ class MainActivity : AppCompatActivity() {
                 .translationY(targetY - lastTopInsetPx)
                 .scaleX(miniScale)
                 .scaleY(miniScale)
-                .setDuration(340L)
+                .setDuration(480L)
                 .setInterpolator(flipInterpolator)
                 .withEndAction {
                     if (seq != transitionSeq || !isMiniMode) return@withEndAction
@@ -602,7 +603,7 @@ class MainActivity : AppCompatActivity() {
                 .translationY(0f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(340L)
+                .setDuration(460L)
                 .setInterpolator(flipInterpolator)
                 .withEndAction {
                     if (seq != transitionSeq || isMiniMode) return@withEndAction
