@@ -476,7 +476,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun enterMiniMode(animate: Boolean = true) {
+    private fun enterMiniMode(
+        animate: Boolean = true,
+        fromLeftDp: Float? = null,
+        fromTopDp: Float? = null,
+        fromScale: Float? = null
+    ) {
         updateScrubberGestureExclusion(false, 0)
         val wasMini = isMiniMode
         val seq = ++transitionSeq
@@ -502,6 +507,18 @@ class MainActivity : AppCompatActivity() {
 
         if (canAnimate) {
             isMiniAnimating = true
+            val density = resources.displayMetrics.density
+            val miniScale = b.miniW / screenW
+            val fromSwipe = fromLeftDp != null &&
+                fromTopDp != null &&
+                fromScale != null &&
+                fromLeftDp.isFinite() &&
+                fromTopDp.isFinite() &&
+                fromScale.isFinite()
+            val startScale = if (fromSwipe) fromScale.coerceIn(miniScale, 1f) else 1f
+            val startTx = if (fromSwipe) (fromLeftDp * density).coerceIn(-screenW * 0.5f, screenW) else 0f
+            val startTy = if (fromSwipe) (fromTopDp * density) - lastTopInsetPx else 0f
+
             val params = playerContainer.layoutParams as FrameLayout.LayoutParams
             params.width = FrameLayout.LayoutParams.MATCH_PARENT
             params.height = normalH
@@ -510,10 +527,10 @@ class MainActivity : AppCompatActivity() {
             playerContainer.layoutParams = params
             playerContainer.pivotX = 0f
             playerContainer.pivotY = 0f
-            playerContainer.translationX = 0f
-            playerContainer.translationY = 0f
-            playerContainer.scaleX = 1f
-            playerContainer.scaleY = 1f
+            playerContainer.translationX = startTx
+            playerContainer.translationY = startTy
+            playerContainer.scaleX = startScale
+            playerContainer.scaleY = startScale
             playerContainer.alpha = 1f
             playerContainer.visibility = View.VISIBLE
             applyRoundedOutline(true)
@@ -523,17 +540,16 @@ class MainActivity : AppCompatActivity() {
             miniControlsOverlay.visibility = View.VISIBLE
             miniControlsOverlay.animate()
                 .alpha(1f)
-                .setStartDelay(220L)
-                .setDuration(260L)
+                .setStartDelay(if (fromSwipe) 80L else 220L)
+                .setDuration(if (fromSwipe) 200L else 260L)
                 .start()
 
-            val miniScale = b.miniW / screenW
             playerContainer.animate()
                 .translationX(targetX)
                 .translationY(targetY - lastTopInsetPx)
                 .scaleX(miniScale)
                 .scaleY(miniScale)
-                .setDuration(480L)
+                .setDuration(if (fromSwipe) 300L else 480L)
                 .setInterpolator(flipInterpolator)
                 .withEndAction {
                     if (seq != transitionSeq || !isMiniMode) return@withEndAction
@@ -716,6 +732,11 @@ class MainActivity : AppCompatActivity() {
         val exo = PlaybackService.currentInstance?.player ?: return false
         if (exo.mediaItemCount == 0) return false
 
+        val sourceRect = Rect()
+        val hasRect = playerContainer.visibility == View.VISIBLE &&
+            playerContainer.getGlobalVisibleRect(sourceRect) &&
+            !sourceRect.isEmpty
+
         webView.visibility = View.GONE
         isEnteringPip = true
         transitionSeq++
@@ -742,9 +763,15 @@ class MainActivity : AppCompatActivity() {
         setLayerOrder(miniOnTop = true)
         playerContainer.requestLayout()
 
-        val pipParams = PictureInPictureParams.Builder()
+        val pipParamsBuilder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .build()
+        if (hasRect) {
+            pipParamsBuilder.setSourceRectHint(sourceRect)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            pipParamsBuilder.setSeamlessResizeEnabled(true)
+        }
+        val pipParams = pipParamsBuilder.build()
         val entered = try {
             enterPictureInPictureMode(pipParams)
         } catch (e: Exception) {
@@ -1044,6 +1071,18 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     exitMiniModeToOpen()
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun setMiniModeFrom(leftDp: Float, topDp: Float, scale: Float) {
+            runOnUiThread {
+                enterMiniMode(
+                    animate = true,
+                    fromLeftDp = leftDp,
+                    fromTopDp = topDp,
+                    fromScale = scale
+                )
             }
         }
 

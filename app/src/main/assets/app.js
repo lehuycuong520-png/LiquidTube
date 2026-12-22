@@ -1396,7 +1396,7 @@ function closeWatch(instant = false) {
   render();
 }
 
-function minimizeWatch() {
+function minimizeWatch(fromRect = null) {
   const v = state.activeVideo;
   if (!v) {
     closeWatch(true);
@@ -1421,7 +1421,13 @@ function minimizeWatch() {
     miniPlayer.classList.add("hidden");
     clearWatchTransitionClasses();
     watchSheet.classList.add("hidden");
-    syncNativePlayerRect();
+    if (fromRect && typeof window.AndroidApp?.setMiniModeFrom === "function") {
+      document.documentElement.setAttribute("data-native-video", "mini");
+      updateMiniChromeState();
+      window.AndroidApp.setMiniModeFrom(fromRect.left, fromRect.top, fromRect.scale);
+    } else {
+      syncNativePlayerRect();
+    }
     render();
     return;
   }
@@ -2547,7 +2553,11 @@ document.getElementById("fullscreenBtn").addEventListener("click", () => {
     nativeFullscreen = !nativeFullscreen;
     currentWatchMode = nativeFullscreen ? "full" : "open";
     fsBtn.innerHTML = nativeFullscreen ? COLLAPSE_SVG : EXPAND_SVG;
-    if (!nativeFullscreen) setQualityMode(false);
+    if (nativeFullscreen) {
+      document.documentElement.setAttribute("data-native-video", "full");
+    } else {
+      setQualityMode(false);
+    }
     window.AndroidApp.setOrientationLandscape(nativeFullscreen);
     setTimeout(syncNativePlayerRect, 120);
     return;
@@ -3004,8 +3014,15 @@ function canSwipeHomeCategory() {
     if (!dragging) return;
     dragging = false;
     if (dragDy > 115) {
+      const r = playerEl.getBoundingClientRect();
+      const frameW = phoneFrame.clientWidth || window.innerWidth;
+      const fromRect = {
+        left: r.left,
+        top: r.top,
+        scale: frameW > 0 ? r.width / frameW : 1
+      };
       phoneFrame.classList.remove("is-swipe-minimizing");
-      minimizeWatch();
+      minimizeWatch(fromRect);
     } else {
       phoneFrame.classList.remove("is-swipe-minimizing");
       watchSheet.classList.remove("is-dragging");
